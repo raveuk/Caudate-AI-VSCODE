@@ -1,5 +1,5 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
@@ -67,7 +67,7 @@ export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
 	},
 ];
 
-export interface AetherSettings {
+export interface CaudateSettings {
 	provider: ProviderId;
 	openaiBaseUrl: string;
 	openaiModel: string;

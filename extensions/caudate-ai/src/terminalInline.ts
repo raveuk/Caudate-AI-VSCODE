@@ -1,10 +1,11 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
+import * as os from 'os';
 import * as vscode from 'vscode';
-import { AetherLLMClient } from './llmClient';
+import { CaudateLLMClient } from './llmClient';
 import { WorkspaceIndex } from './workspaceIndex';
 
 /**
@@ -14,7 +15,7 @@ import { WorkspaceIndex } from './workspaceIndex';
  */
 export class TerminalInlineController {
 	constructor(
-		private readonly llm: AetherLLMClient,
+		private readonly llm: CaudateLLMClient,
 		private readonly workspaceIndex: WorkspaceIndex
 	) {}
 
@@ -29,7 +30,7 @@ export class TerminalInlineController {
 			return;
 		}
 
-		const root = this.workspaceIndex.getWorkspaceRoot() ?? process.cwd();
+		const root = this.workspaceIndex.getWorkspaceRoot() ?? os.homedir();
 		const shellKind = process.platform === 'win32' ? 'Windows PowerShell 5.1+' : 'bash/zsh';
 
 		let generatedCmd = '';
@@ -71,7 +72,7 @@ export class TerminalInlineController {
 		);
 
 		if (!generatedCmd) {
-			vscode.window.showWarningMessage('Aether Terminal did not generate a command.');
+			vscode.window.showWarningMessage('Caudate Terminal did not generate a command.');
 			return;
 		}
 
@@ -106,7 +107,7 @@ export class TerminalInlineController {
 			return;
 		}
 
-		const terminal = vscode.window.activeTerminal ?? vscode.window.createTerminal({ name: 'Aether', cwd: root });
+		const terminal = vscode.window.activeTerminal ?? vscode.window.createTerminal({ name: 'Caudate', cwd: root });
 		terminal.show(true);
 		terminal.sendText(generatedCmd, pick.action === 'run');
 	}

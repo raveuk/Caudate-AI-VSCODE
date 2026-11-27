@@ -1,5 +1,5 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
@@ -62,6 +62,19 @@ class StdioMcpConnection {
 			shell: false,
 		});
 
+		this.proc.on('error', err => {
+			for (const [, p] of this.pending) {
+				p.reject(new Error(`MCP server "${this.name}" spawn error: ${err.message}`));
+			}
+			this.pending.clear();
+		});
+		this.proc.stdin.on('error', () => {
+			// Prevent unhandled EPIPE if MCP server closes early
+		});
+		this.proc.stderr.on('data', () => {
+			// Drain stderr so verbose MCP servers never deadlock the pipe buffer
+		});
+
 		this.proc.stdout.on('data', chunk => {
 			this.buffer += chunk.toString('utf8');
 			const lines = this.buffer.split(/\r?\n/);
@@ -98,7 +111,7 @@ class StdioMcpConnection {
 		await this.request('initialize', {
 			protocolVersion: '2024-11-05',
 			capabilities: {},
-			clientInfo: { name: 'aether-ide', version: '1.0.0' },
+			clientInfo: { name: 'caudate-ide', version: '1.0.0' },
 		});
 		this.notify('notifications/initialized', {});
 	}
@@ -181,6 +194,7 @@ class HttpMcpConnection {
 				...(this.config.headers ?? {}),
 			},
 			body: JSON.stringify({ jsonrpc: '2.0', id, method, params: params ?? {} }),
+			signal: AbortSignal.timeout(15_000),
 		});
 		if (!res.ok) {
 			throw new Error(`HTTP ${res.status} from MCP server "${this.name}"`);
@@ -284,13 +298,11 @@ export class McpClientManager implements vscode.Disposable {
 		const workspacePaths = workspaceRoot && vscode.workspace.isTrusted
 			? [
 				path.join(workspaceRoot, '.caudate', 'mcp.json'),
-				path.join(workspaceRoot, '.aether', 'mcp.json'),
 				path.join(workspaceRoot, '.cursor', 'mcp.json'),
 			]
 			: [];
 		const paths = [
 			path.join(os.homedir(), '.caudate-ide', 'mcp.json'),
-			path.join(os.homedir(), '.aether-ide', 'mcp.json'),
 			...workspacePaths,
 		];
 

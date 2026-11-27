@@ -1,11 +1,11 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { AetherLLMClient } from './llmClient';
+import { CaudateLLMClient } from './llmClient';
 
 export class TabAutocompleteProvider implements vscode.InlineCompletionItemProvider, vscode.Disposable {
 	private readonly cache = new Map<string, string>();
@@ -16,9 +16,9 @@ export class TabAutocompleteProvider implements vscode.InlineCompletionItemProvi
 	private isLoading = false;
 	private readonly disposables: vscode.Disposable[] = [];
 
-	constructor(private readonly llm: AetherLLMClient) {
+	constructor(private readonly llm: CaudateLLMClient) {
 		this.statusBarItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 98);
-		this.statusBarItem.command = 'aether.openTabSettings';
+		this.statusBarItem.command = 'caudate.openTabSettings';
 		this.statusBarItem.show();
 
 		this.disposables.push(
@@ -59,7 +59,7 @@ export class TabAutocompleteProvider implements vscode.InlineCompletionItemProvi
 	): Promise<vscode.InlineCompletionItem[] | undefined> {
 		const settings = await this.llm.getSettings();
 		this.enabled = settings.tabEnabled;
-		if (!this.enabled || document.uri.scheme === 'output' || document.uri.scheme === 'aether-diff') {
+		if (!this.enabled || this.llm.isAgentBusy() || document.uri.scheme === 'output' || document.uri.scheme === 'caudate-diff') {
 			this.updateStatusBar();
 			return undefined;
 		}

@@ -1,5 +1,5 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
@@ -7,7 +7,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { AetherLLMClient } from './llmClient';
+import { CaudateLLMClient } from './llmClient';
 import { VectorIndexStatus } from './types';
 import { WorkspaceIndex } from './workspaceIndex';
 
@@ -49,7 +49,7 @@ export class SemanticVectorIndex implements vscode.Disposable {
 	public readonly onDidUpdateStatus = this._onDidUpdateStatus.event;
 
 	constructor(
-		private readonly llm: AetherLLMClient,
+		private readonly llm: CaudateLLMClient,
 		private readonly workspaceIndex: WorkspaceIndex
 	) {
 		this.setupWatcher();
@@ -307,7 +307,7 @@ export class SemanticVectorIndex implements vscode.Disposable {
 		if (!root) {
 			return undefined;
 		}
-		return path.join(root, '.aether', 'cache', 'vector-index.json');
+		return path.join(root, '.caudate', 'cache', 'vector-index.json');
 	}
 
 	private async saveCache(): Promise<void> {

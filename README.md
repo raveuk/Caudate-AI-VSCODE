@@ -31,7 +31,7 @@ It combines the autonomous multi-agent workflows of **Antigravity IDE** and the 
 - **Semantic Vector Codebase Indexing**: Local or cloud embeddings (`nomic-embed-text`, LM Studio, or OpenAI embeddings) with cached incremental indexing and hybrid lexical fallback.
 - **Extended `@` Mentions**: `@file`, `@folder`, `@codebase`, `@problems`, `@git`, `@terminal`, `@symbols`, `@web`, `@docs`, and `@notepad`.
 - **Vision / Screenshot Input**: Paste (`Ctrl+V`) or attach (`🖼`) screenshots and UI mockups for vision-capable models.
-- **Scoped Rules, Skills & Slash Commands**: Loads `.caudaterules`, `.caudate/rules/*.md`, `.cursorrules`, `.aether/skills/*/SKILL.md`, Notepads (`📝`), and `/fix`, `/test`, `/review`, `/plan`, `/compact`, `/index`, `/worktree`.
+- **Scoped Rules, Skills & Slash Commands**: Loads `.caudaterules`, `.caudate/rules/*.md`, `.cursorrules`, `.caudate/skills/*/SKILL.md`, Notepads (`📝`), and `/fix`, `/test`, `/review`, `/plan`, `/compact`, `/index`, `/worktree`.
 - **Token Budget Meter & Auto-Compaction**: Live token counter with one-click **Compact** history summarization.
 
 ### MCP, Git & Security

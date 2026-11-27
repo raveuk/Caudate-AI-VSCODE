@@ -1,5 +1,5 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
@@ -16,7 +16,7 @@ export const BROWSER_TOOL_SCHEMAS: OpenAIToolSchema[] = [
 		type: 'function',
 		function: {
 			name: 'browser_navigate',
-			description: 'Open a URL in Aether built-in headless browser (e.g. http://localhost:3000), wait for load, and return page title, visible text, console errors, and failed network requests.',
+			description: 'Open a URL in Caudate built-in headless browser (e.g. http://localhost:3000), wait for load, and return page title, visible text, console errors, and failed network requests.',
 			parameters: {
 				type: 'object',
 				properties: {
@@ -138,7 +138,7 @@ export class BuiltinBrowserAgent implements vscode.Disposable {
 		}
 
 		this.port = await findFreePort();
-		const profileDir = path.join(os.tmpdir(), `aether-browser-${this.port}`);
+		const profileDir = path.join(os.tmpdir(), `caudate-browser-${this.port}`);
 		this.browserProc = spawn(exe, [
 			'--headless=new',
 			'--disable-gpu',
@@ -155,77 +155,82 @@ export class BuiltinBrowserAgent implements vscode.Disposable {
 			this.browserProc = undefined;
 		});
 
-		let pageWsUrl = '';
-		for (let i = 0; i < 30; i++) {
-			try {
-				const res = await fetch(`http://127.0.0.1:${this.port}/json`);
-				if (res.ok) {
-					const targets = await res.json() as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
-					const page = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
-					if (page?.webSocketDebuggerUrl) {
-						pageWsUrl = page.webSocketDebuggerUrl;
-						break;
+		try {
+			let pageWsUrl = '';
+			for (let i = 0; i < 30; i++) {
+				try {
+					const res = await fetch(`http://127.0.0.1:${this.port}/json`);
+					if (res.ok) {
+						const targets = await res.json() as Array<{ type?: string; webSocketDebuggerUrl?: string }>;
+						const page = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
+						if (page?.webSocketDebuggerUrl) {
+							pageWsUrl = page.webSocketDebuggerUrl;
+							break;
+						}
+					}
+				} catch {
+					// Retry while browser starts
+				}
+				await sleep(200);
+			}
+
+			if (!pageWsUrl) {
+				throw new Error('Timed out waiting for headless browser DevTools endpoint.');
+			}
+
+			const ws = new WebSocket(pageWsUrl);
+			await new Promise<void>((resolve, reject) => {
+				ws.addEventListener('open', () => resolve(), { once: true });
+				ws.addEventListener('error', () => reject(new Error('Failed to open CDP WebSocket')), { once: true });
+			});
+
+			ws.addEventListener('message', event => {
+				const msg = JSON.parse(String(event.data)) as {
+					id?: number;
+					result?: unknown;
+					error?: { message?: string };
+					method?: string;
+					params?: Record<string, unknown>;
+				};
+				if (typeof msg.id === 'number' && this.pending.has(msg.id)) {
+					const p = this.pending.get(msg.id)!;
+					this.pending.delete(msg.id);
+					if (msg.error) {
+						p.reject(new Error(msg.error.message || 'CDP error'));
+					} else {
+						p.resolve(msg.result);
+					}
+				} else if (msg.method === 'Runtime.exceptionThrown') {
+					const details = msg.params?.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined;
+					this.consoleErrors.push(details?.exception?.description || details?.text || 'Uncaught exception');
+				} else if (msg.method === 'Runtime.consoleAPICalled') {
+					const type = String(msg.params?.type ?? '');
+					if (type === 'error') {
+						const args = (msg.params?.args as Array<{ value?: unknown; description?: string }> | undefined) ?? [];
+						this.consoleErrors.push(args.map(a => String(a.value ?? a.description ?? '')).join(' '));
+					}
+				} else if (msg.method === 'Network.responseReceived') {
+					const resp = msg.params?.response as { url?: string; status?: number } | undefined;
+					if (resp && typeof resp.status === 'number' && resp.status >= 400) {
+						this.failedRequests.push(`HTTP ${resp.status} ${resp.url ?? ''}`);
 					}
 				}
-			} catch {
-				// Retry while browser starts
-			}
-			await sleep(200);
+			});
+
+			this.ws = ws;
+			await this.cdp('Page.enable');
+			await this.cdp('Runtime.enable');
+			await this.cdp('Network.enable');
+			await this.cdp('Emulation.setDeviceMetricsOverride', {
+				width: 1280,
+				height: 800,
+				deviceScaleFactor: 1,
+				mobile: false,
+			});
+		} catch (err) {
+			this.dispose();
+			throw err;
 		}
-
-		if (!pageWsUrl) {
-			throw new Error('Timed out waiting for headless browser DevTools endpoint.');
-		}
-
-		const ws = new WebSocket(pageWsUrl);
-		await new Promise<void>((resolve, reject) => {
-			ws.addEventListener('open', () => resolve(), { once: true });
-			ws.addEventListener('error', () => reject(new Error('Failed to open CDP WebSocket')), { once: true });
-		});
-
-		ws.addEventListener('message', event => {
-			const msg = JSON.parse(String(event.data)) as {
-				id?: number;
-				result?: unknown;
-				error?: { message?: string };
-				method?: string;
-				params?: Record<string, unknown>;
-			};
-			if (typeof msg.id === 'number' && this.pending.has(msg.id)) {
-				const p = this.pending.get(msg.id)!;
-				this.pending.delete(msg.id);
-				if (msg.error) {
-					p.reject(new Error(msg.error.message || 'CDP error'));
-				} else {
-					p.resolve(msg.result);
-				}
-			} else if (msg.method === 'Runtime.exceptionThrown') {
-				const details = msg.params?.exceptionDetails as { text?: string; exception?: { description?: string } } | undefined;
-				this.consoleErrors.push(details?.exception?.description || details?.text || 'Uncaught exception');
-			} else if (msg.method === 'Runtime.consoleAPICalled') {
-				const type = String(msg.params?.type ?? '');
-				if (type === 'error') {
-					const args = (msg.params?.args as Array<{ value?: unknown; description?: string }> | undefined) ?? [];
-					this.consoleErrors.push(args.map(a => String(a.value ?? a.description ?? '')).join(' '));
-				}
-			} else if (msg.method === 'Network.responseReceived') {
-				const resp = msg.params?.response as { url?: string; status?: number } | undefined;
-				if (resp && typeof resp.status === 'number' && resp.status >= 400) {
-					this.failedRequests.push(`HTTP ${resp.status} ${resp.url ?? ''}`);
-				}
-			}
-		});
-
-		this.ws = ws;
-		await this.cdp('Page.enable');
-		await this.cdp('Runtime.enable');
-		await this.cdp('Network.enable');
-		await this.cdp('Emulation.setDeviceMetricsOverride', {
-			width: 1280,
-			height: 800,
-			deviceScaleFactor: 1,
-			mobile: false,
-		});
 	}
 
 	private async cdp(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
@@ -264,6 +269,10 @@ export class BuiltinBrowserAgent implements vscode.Disposable {
 		if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
 			return { output: `Blocked URL protocol "${parsed.protocol}". Only http: and https: URLs are permitted in the Browser Agent.`, isError: true };
 		}
+		const host = parsed.hostname.toLowerCase();
+		if (host === '169.254.169.254' || host === '169.254.170.2' || host.startsWith('169.254.') || host === 'metadata.google.internal' || host === 'metadata.goog') {
+			return { output: `Blocked cloud metadata host "${host}" for security.`, isError: true };
+		}
 		const safeUrl = parsed.toString();
 		this.consoleErrors = [];
 		this.failedRequests = [];
@@ -288,7 +297,10 @@ export class BuiltinBrowserAgent implements vscode.Disposable {
 		const res = await this.cdp('Runtime.evaluate', {
 			returnByValue: true,
 			expression: `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return 'Element not found: ' + ${JSON.stringify(selector)}; el.click(); return 'Clicked ' + el.tagName + ' (' + (el.textContent || '').trim().slice(0, 60) + ')'; })()`,
-		}) as { result?: { value?: string } };
+		}) as { result?: { value?: string }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+		if (res.exceptionDetails) {
+			return { output: `Click failed: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'JS error'}`, isError: true };
+		}
 		await sleep(700);
 		return {
 			output: `${res.result?.value ?? 'Done'}\nConsole Errors: ${this.consoleErrors.slice(-5).join(' | ') || 'None'}`,
@@ -299,7 +311,10 @@ export class BuiltinBrowserAgent implements vscode.Disposable {
 		const res = await this.cdp('Runtime.evaluate', {
 			returnByValue: true,
 			expression: `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return 'Element not found: ' + ${JSON.stringify(selector)}; el.focus(); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return 'Typed into ' + el.tagName; })()`,
-		}) as { result?: { value?: string } };
+		}) as { result?: { value?: string }; exceptionDetails?: { text?: string; exception?: { description?: string } } };
+		if (res.exceptionDetails) {
+			return { output: `Type failed: ${res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'JS error'}`, isError: true };
+		}
 		return { output: res.result?.value ?? 'Typed' };
 	}
 
@@ -318,13 +333,16 @@ export class BuiltinBrowserAgent implements vscode.Disposable {
 
 	private async screenshot(url: string | undefined, workspaceRoot?: string): Promise<BrowserActionResult> {
 		if (url) {
-			await this.navigate(url);
+			const navRes = await this.navigate(url);
+			if (navRes.isError) {
+				return navRes;
+			}
 		}
 		const res = await this.cdp('Page.captureScreenshot', { format: 'png' }) as { data: string };
 		const dataUrl = `data:image/png;base64,${res.data}`;
 		let savedPath = '';
 		if (workspaceRoot) {
-			const dir = path.join(workspaceRoot, '.aether', 'screenshots');
+			const dir = path.join(workspaceRoot, '.caudate', 'screenshots');
 			await fs.promises.mkdir(dir, { recursive: true });
 			savedPath = path.join(dir, `shot_${Date.now()}.png`);
 			await fs.promises.writeFile(savedPath, Buffer.from(res.data, 'base64'));

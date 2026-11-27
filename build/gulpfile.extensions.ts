@@ -42,7 +42,7 @@ const extensionCompilation = new BuildLifecycle(
 // 	ignore: ['**/out/**', '**/node_modules/**']
 // });
 const compilations = [
-	'extensions/aether-ai/tsconfig.json',
+	'extensions/caudate-ai/tsconfig.json',
 	'extensions/configuration-editing/tsconfig.json',
 	'extensions/css-language-features/client/tsconfig.json',
 	'extensions/css-language-features/server/tsconfig.json',

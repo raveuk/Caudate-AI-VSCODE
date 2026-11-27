@@ -1,17 +1,18 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
 import * as crypto from 'crypto';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { IgnoreAndSecurityService } from './ignoreService';
 
 const IGNORED_DIRS = new Set([
 	'.git',
-	'.aether',
+	'.caudate',
 	'node_modules',
 	'out',
 	'dist',
@@ -47,15 +48,89 @@ export interface CodebaseSearchHit {
 
 export class WorkspaceIndex {
 	private recentTerminalLogs: string[] = [];
+	private mountedFallbackRoot: string | undefined;
+	private pendingMountDir: string | undefined;
 
 	constructor(private readonly ignoreService: IgnoreAndSecurityService) {}
 
 	public getWorkspaceRoot(): string | undefined {
-		return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+		return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? this.mountedFallbackRoot;
+	}
+
+	/**
+	 * Ensures a real project folder exists for file creation so files never spill into
+	 * the Caudate IDE installation directory. When deferMount=true (during an active Agent
+	 * turn), the folder is created immediately and mounted into VS Code's Explorer once
+	 * all writes in the turn finish (preventing VS Code from restarting the Extension Host
+	 * mid-turn on an empty -> non-empty workspace transition).
+	 */
+	public async ensureWorkspaceFolder(suggestedName?: string, deferMount = false): Promise<string> {
+		const existing = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+		if (existing) {
+			this.mountedFallbackRoot = undefined;
+			this.pendingMountDir = undefined;
+			return existing;
+		}
+		if (this.mountedFallbackRoot && fs.existsSync(this.mountedFallbackRoot)) {
+			if (!deferMount && this.pendingMountDir) {
+				this.flushPendingWorkspaceMount();
+			}
+			return this.mountedFallbackRoot;
+		}
+
+		const safeSlug = (suggestedName || '')
+			.toLowerCase()
+			.replace(/[^a-z0-9-_]+/g, '-')
+			.replace(/^-+|-+$/g, '')
+			.slice(0, 32);
+		const now = new Date();
+		const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}-${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+		const folderName = safeSlug || `project-${stamp}`;
+		const baseDir = path.join(os.homedir(), 'CaudateProjects');
+		const projectDir = path.join(baseDir, folderName);
+
+		await fs.promises.mkdir(projectDir, { recursive: true });
+		this.mountedFallbackRoot = projectDir;
+
+		if (deferMount) {
+			this.pendingMountDir = projectDir;
+			return projectDir;
+		}
+
+		this.mountFolderInPlace(projectDir);
+		vscode.window.showInformationMessage(`Caudate AI created & opened project folder: ${projectDir}`);
+		return projectDir;
+	}
+
+	public flushPendingWorkspaceMount(): void {
+		if (!this.pendingMountDir) {
+			return;
+		}
+		const dir = this.pendingMountDir;
+		this.pendingMountDir = undefined;
+		if (vscode.workspace.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
+			void vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer');
+			return;
+		}
+		this.mountFolderInPlace(dir);
+		vscode.window.showInformationMessage(`Caudate AI created & opened project folder in Explorer: ${dir}`);
+	}
+
+	public mountFolderInPlace(folderPath: string): void {
+		const resolved = path.resolve(folderPath);
+		this.mountedFallbackRoot = resolved;
+		this.pendingMountDir = undefined;
+		const existingCount = vscode.workspace.workspaceFolders?.length ?? 0;
+		vscode.workspace.updateWorkspaceFolders(0, existingCount, {
+			uri: vscode.Uri.file(resolved),
+			name: path.basename(resolved),
+		});
+		void vscode.commands.executeCommand('workbench.view.explorer');
+		void vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer');
 	}
 
 	public isPathIgnored(relPath: string): boolean {
-		const respect = vscode.workspace.getConfiguration('aether').get<boolean>('privacy.respectIgnoreFiles', true);
+		const respect = vscode.workspace.getConfiguration('caudate').get<boolean>('privacy.respectIgnoreFiles', true);
 		return this.ignoreService.isIgnored(relPath, this.getWorkspaceRoot(), respect);
 	}
 
@@ -119,7 +194,7 @@ export class WorkspaceIndex {
 		const cleanedUrl = assertSafeHttpUrl(url);
 		const root = this.getWorkspaceRoot();
 		const cacheFile = root
-			? path.join(root, '.aether', 'docs', `${crypto.createHash('sha256').update(cleanedUrl).digest('hex').slice(0, 16)}.txt`)
+			? path.join(root, '.caudate', 'docs', `${crypto.createHash('sha256').update(cleanedUrl).digest('hex').slice(0, 16)}.txt`)
 			: undefined;
 
 		if (cacheFile && fs.existsSync(cacheFile)) {
@@ -160,10 +235,17 @@ export class WorkspaceIndex {
 			throw new Error(`Access denied: path "${inputPath}" escapes the open workspace root.`);
 		}
 
-		// Prevent symlink escapes out of the workspace root
+		// Prevent symlink escapes out of the workspace root (walk up ancestors if target dirs don't exist yet)
 		try {
 			const realRoot = fs.realpathSync(resolvedRoot);
-			const probe = fs.existsSync(absolutePath) ? absolutePath : path.dirname(absolutePath);
+			let probe = absolutePath;
+			while (probe && !fs.existsSync(probe)) {
+				const parent = path.dirname(probe);
+				if (parent === probe) {
+					break;
+				}
+				probe = parent;
+			}
 			if (fs.existsSync(probe)) {
 				const realProbe = fs.realpathSync(probe);
 				const realRel = path.relative(realRoot, realProbe);

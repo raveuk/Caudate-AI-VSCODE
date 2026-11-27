@@ -145,12 +145,12 @@
 		"chatQuotaExceededContext": "",
 		"completionsQuotaExceededContext": "",
 		"walkthroughCommand": "",
-		"completionsMenuCommand": "aether.openTabSettings",
+		"completionsMenuCommand": "caudate.openTabSettings",
 		"chatRefreshTokenCommand": "",
 		"generateCommitMessageCommand": "",
 		"resolveMergeConflictsCommand": "",
 		"completionsAdvancedSetting": "",
-		"completionsEnablementSetting": "aether.tab.enabled",
+		"completionsEnablementSetting": "caudate.tab.enabled",
 		"nextEditSuggestionsSetting": "",
 		"tokenEntitlementUrl": "",
 		"mcpRegistryDataUrl": "",
@@ -238,6 +238,5 @@
 		}
 	],
 	"builtInExtensionsEnabledWithAutoUpdates": [],
-	"sessionsWindowAllowedExtensions": [],
-	"voiceWsUrl": "wss://falcon-caas.mai.microsoft.com/voice-code/api/v1/realtime/voice"
+	"sessionsWindowAllowedExtensions": []
 }

@@ -117,14 +117,14 @@
 	gap: 20px;
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-header {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-header {
 	display: flex;
 	flex-direction: column;
 	align-items: center;
 	gap: 10px;
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-title {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-title {
 	font-size: 16px;
 	font-weight: 500;
 	letter-spacing: 0.01em;
@@ -132,7 +132,7 @@
 	opacity: 0.92;
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-actions {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-actions {
 	display: flex;
 	flex-direction: column;
 	width: 100%;
@@ -140,7 +140,7 @@
 	gap: 8px;
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-btn {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-btn {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -157,26 +157,26 @@
 	transition: background-color 120ms ease, border-color 120ms ease, opacity 120ms ease;
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-btn-primary {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-btn-primary {
 	background-color: var(--vscode-button-background);
 	color: var(--vscode-button-foreground);
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-btn-primary:hover {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-btn-primary:hover {
 	background-color: var(--vscode-button-hoverBackground);
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-btn-secondary {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-btn-secondary {
 	background-color: var(--vscode-button-secondaryBackground);
 	color: var(--vscode-button-secondaryForeground);
 	border-color: var(--vscode-contrastBorder, rgba(255, 255, 255, 0.08));
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-btn-secondary:hover {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-btn-secondary:hover {
 	background-color: var(--vscode-button-secondaryHoverBackground);
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-btn-subtle {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-btn-subtle {
 	background-color: transparent;
 	color: var(--vscode-descriptionForeground);
 	border-color: var(--vscode-widget-border, rgba(255, 255, 255, 0.1));
@@ -184,7 +184,7 @@
 	height: 32px;
 }
 
-.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .aether-hero-btn-subtle:hover {
+.monaco-workbench .part.editor > .content .editor-group-container > .editor-group-watermark-wrapper .editor-group-watermark .caudate-hero-btn-subtle:hover {
 	background-color: var(--vscode-toolbar-hoverBackground);
 	color: var(--vscode-foreground);
 }

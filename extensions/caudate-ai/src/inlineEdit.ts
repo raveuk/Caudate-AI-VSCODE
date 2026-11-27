@@ -1,11 +1,11 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { AetherLLMClient } from './llmClient';
+import { CaudateLLMClient } from './llmClient';
 
 interface InlineDiffHunk {
 	id: string;
@@ -52,7 +52,7 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 	private activeAbort: AbortController | undefined;
 	private readonly disposables: vscode.Disposable[] = [];
 
-	constructor(private readonly llm: AetherLLMClient) {
+	constructor(private readonly llm: CaudateLLMClient) {
 		this.disposables.push(
 			this._onDidChangeCodeLenses,
 			vscode.languages.registerCodeLensProvider({ pattern: '**/*' }, this),
@@ -76,15 +76,15 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 		lenses.push(
 			new vscode.CodeLens(topRange, {
 				title: activeHunks.length > 1 ? `$(check-all) Accept All (${activeHunks.length}) (Ctrl+Enter)` : '$(check) Accept (Ctrl+Enter)',
-				command: 'aether.acceptInlineEdit',
+				command: 'caudate.acceptInlineEdit',
 			}),
 			new vscode.CodeLens(topRange, {
 				title: activeHunks.length > 1 ? '$(close-all) Reject All (Esc)' : '$(close) Reject (Esc)',
-				command: 'aether.rejectInlineEdit',
+				command: 'caudate.rejectInlineEdit',
 			}),
 			new vscode.CodeLens(topRange, {
 				title: '$(refresh) Retry',
-				command: 'aether.retryInlineEdit',
+				command: 'caudate.retryInlineEdit',
 			})
 		);
 
@@ -98,12 +98,12 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 				lenses.push(
 					new vscode.CodeLens(hRange, {
 						title: `$(check) Accept Hunk #${i + 1} (${summary})`,
-						command: 'aether.acceptInlineHunk',
+						command: 'caudate.acceptInlineHunk',
 						arguments: [h.id],
 					}),
 					new vscode.CodeLens(hRange, {
 						title: `$(close) Reject Hunk #${i + 1}`,
-						command: 'aether.rejectInlineHunk',
+						command: 'caudate.rejectInlineHunk',
 						arguments: [h.id],
 					})
 				);
@@ -128,6 +128,8 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 		const selection = explicitRange ?? editor.selection;
 		const hasSelection = !selection.isEmpty;
 
+		const cursorLineText = document.lineAt(selection.start.line).text;
+		const cursorCol = selection.start.character;
 		const targetRange = hasSelection
 			? new vscode.Range(
 				selection.start.line,
@@ -135,9 +137,9 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 				selection.end.line,
 				document.lineAt(selection.end.line).text.length
 			)
-			: new vscode.Range(selection.start, selection.start);
+			: new vscode.Range(selection.start.line, 0, selection.start.line, cursorLineText.length);
 
-		const originalText = hasSelection ? document.getText(targetRange) : '';
+		const originalText = hasSelection ? document.getText(targetRange) : cursorLineText;
 
 		const instruction = retryInstruction ?? await vscode.window.showInputBox({
 			title: 'Caudate AI · Inline Edit (Ctrl+K)',
@@ -198,7 +200,7 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 							{
 								role: 'system',
 								content:
-									'You are Aether Inline Edit (Ctrl+K). Return strictly valid source code matching file indentation and style. ' +
+									'You are Caudate Inline Edit (Ctrl+K). Return strictly valid source code matching file indentation and style. ' +
 									'Never wrap output in ``` fences or add commentary.',
 							},
 							{ role: 'user', content: promptParts.join('\n\n') },
@@ -211,12 +213,16 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 
 					const cleaned = stripCodeFences(res.text);
 					if (!cleaned.trim()) {
-						vscode.window.showWarningMessage('Aether Inline Edit returned empty output.');
+						vscode.window.showWarningMessage('Caudate Inline Edit returned empty output.');
 						return;
 					}
 
+					const replacementText = hasSelection
+						? cleaned
+						: `${cursorLineText.slice(0, cursorCol)}${cleaned}${cursorLineText.slice(cursorCol)}`;
+
 					const applied = await editor.edit(editBuilder => {
-						editBuilder.replace(targetRange, cleaned);
+						editBuilder.replace(targetRange, replacementText);
 					});
 
 					if (!applied) {
@@ -224,7 +230,7 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 						return;
 					}
 
-					const hunks = computeDiffHunks(originalText, cleaned, targetRange.start.line);
+					const hunks = computeDiffHunks(originalText, replacementText, targetRange.start.line);
 					this.pendingEdit = {
 						uri: document.uri,
 						instruction,
@@ -233,14 +239,14 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 						hunks,
 					};
 
-					await vscode.commands.executeCommand('setContext', 'aether.inlineEditPending', true);
+					await vscode.commands.executeCommand('setContext', 'caudate.inlineEditPending', true);
 					this.refreshDecorations();
 					this._onDidChangeCodeLenses.fire();
-					const revealEnd = Math.min(document.lineCount - 1, targetRange.start.line + cleaned.split(/\r?\n/).length);
+					const revealEnd = Math.min(document.lineCount - 1, targetRange.start.line + replacementText.split(/\r?\n/).length);
 					editor.revealRange(new vscode.Range(targetRange.start.line, 0, revealEnd, 0), vscode.TextEditorRevealType.InCenterIfOutsideViewport);
 				} catch (err) {
 					if (!abort.signal.aborted) {
-						vscode.window.showErrorMessage(`Aether Inline Edit failed: ${err instanceof Error ? err.message : String(err)}`);
+						vscode.window.showErrorMessage(`Caudate Inline Edit failed: ${err instanceof Error ? err.message : String(err)}`);
 					}
 				}
 			}
@@ -318,7 +324,7 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 			return;
 		}
 		this.pendingEdit = undefined;
-		await vscode.commands.executeCommand('setContext', 'aether.inlineEditPending', false);
+		await vscode.commands.executeCommand('setContext', 'caudate.inlineEditPending', false);
 		this.clearDecorations();
 		this._onDidChangeCodeLenses.fire();
 	}
@@ -335,7 +341,7 @@ export class InlineEditController implements vscode.CodeLensProvider, vscode.Dis
 		}
 		if (this.pendingEdit) {
 			this.pendingEdit = undefined;
-			await vscode.commands.executeCommand('setContext', 'aether.inlineEditPending', false);
+			await vscode.commands.executeCommand('setContext', 'caudate.inlineEditPending', false);
 			this.clearDecorations();
 			this._onDidChangeCodeLenses.fire();
 		}

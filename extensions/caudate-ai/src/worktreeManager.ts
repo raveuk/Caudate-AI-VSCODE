@@ -1,5 +1,5 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
@@ -8,7 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { AGENT_TOOL_SCHEMAS } from './agentTools';
-import { AetherLLMClient } from './llmClient';
+import { CaudateLLMClient } from './llmClient';
 import { ChatMessageParam, ParallelAgentTask } from './types';
 import { WorkspaceIndex } from './workspaceIndex';
 
@@ -19,7 +19,7 @@ export class ParallelWorktreeManager {
 	public readonly onDidChange = this._onDidChange.event;
 
 	constructor(
-		private readonly llm: AetherLLMClient,
+		private readonly llm: CaudateLLMClient,
 		private readonly workspaceIndex: WorkspaceIndex
 	) {}
 
@@ -39,8 +39,8 @@ export class ParallelWorktreeManager {
 			.replace(/^-|-$/g, '')
 			.slice(0, 26) || 'task';
 		const suffix = Date.now().toString(36).slice(-4);
-		const branch = `aether/${slug}-${suffix}`;
-		const worktreePath = path.join(root, '.aether', 'worktrees', `${slug}-${suffix}`);
+		const branch = `caudate/${slug}-${suffix}`;
+		const worktreePath = path.join(root, '.caudate', 'worktrees', `${slug}-${suffix}`);
 
 		await fs.promises.mkdir(path.dirname(worktreePath), { recursive: true });
 		await runGit(root, ['worktree', 'add', '-b', branch, worktreePath]);
@@ -93,9 +93,9 @@ export class ParallelWorktreeManager {
 		const status = await runGit(task.worktreePath, ['status', '--short']);
 		if (status.trim()) {
 			await runGit(task.worktreePath, ['add', '-A']);
-			await runGit(task.worktreePath, ['commit', '-m', `feat(aether): ${task.prompt.slice(0, 60)}`]);
+			await runGit(task.worktreePath, ['commit', '-m', `feat(caudate): ${task.prompt.slice(0, 60)}`]);
 		}
-		await runGit(root, ['merge', '--no-ff', task.branch, '-m', `Merge Aether Agent branch ${task.branch}`]);
+		await runGit(root, ['merge', '--no-ff', task.branch, '-m', `Merge Caudate Agent branch ${task.branch}`]);
 		task.status = 'merged';
 		task.log.push(`Merged branch ${task.branch} into current branch.`);
 		await this.cleanupWorktree(root, task);
@@ -131,7 +131,7 @@ export class ParallelWorktreeManager {
 				{
 					role: 'system',
 					content:
-						`You are an autonomous background Aether Agent working inside an isolated Git worktree at ${task.worktreePath} (branch ${task.branch}). ` +
+						`You are an autonomous background Caudate Agent working inside an isolated Git worktree at ${task.worktreePath} (branch ${task.branch}). ` +
 						`Read files, implement the requested task cleanly, and summarize your changes concisely.`,
 				},
 				{ role: 'user', content: task.prompt },
@@ -175,7 +175,10 @@ export class ParallelWorktreeManager {
 				for (const tc of res.toolCalls) {
 					let args: Record<string, unknown> = {};
 					try {
-						args = tc.arguments ? JSON.parse(tc.arguments) : {};
+						const parsed: unknown = tc.arguments ? JSON.parse(tc.arguments) : {};
+						if (parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed)) {
+							args = parsed as Record<string, unknown>;
+						}
 					} catch {
 						args = {};
 					}
@@ -195,9 +198,11 @@ export class ParallelWorktreeManager {
 			task.status = 'completed';
 			task.finishedAt = Date.now();
 		} catch (err) {
-			task.status = 'failed';
-			task.summary = err instanceof Error ? err.message : String(err);
-			task.finishedAt = Date.now();
+			if (task.status !== 'discarded') {
+				task.status = 'failed';
+				task.summary = err instanceof Error ? err.message : String(err);
+				task.finishedAt = Date.now();
+			}
 		} finally {
 			this.aborts.delete(task.id);
 			this._onDidChange.fire(this.getTasks());
@@ -214,7 +219,14 @@ export class ParallelWorktreeManager {
 			}
 			try {
 				const realRoot = fs.realpathSync(rootAbs);
-				const probe = fs.existsSync(abs) ? abs : path.dirname(abs);
+				let probe = abs;
+				while (probe && !fs.existsSync(probe)) {
+					const parent = path.dirname(probe);
+					if (parent === probe) {
+						break;
+					}
+					probe = parent;
+				}
 				if (fs.existsSync(probe)) {
 					const realRel = path.relative(realRoot, fs.realpathSync(probe));
 					if (realRel.startsWith('..') || path.isAbsolute(realRel)) {
@@ -259,12 +271,15 @@ export class ParallelWorktreeManager {
 				if (!before.includes(target)) {
 					return `Target not found in ${String(args.path)}`;
 				}
-				await fs.promises.writeFile(abs, before.replace(target, replacement), 'utf8');
+				await fs.promises.writeFile(abs, before.replace(target, () => replacement), 'utf8');
 				return `Edited ${String(args.path)}`;
 			}
 			if (name === 'search_files') {
-				const query = String(args.query ?? '').toLowerCase();
-				const out = await runGit(task.worktreePath, ['grep', '-n', '-i', '--', query]).catch(() => '');
+				const query = String(args.query ?? '').trim();
+				if (!query) {
+					return 'Empty search query.';
+				}
+				const out = await runGit(task.worktreePath, ['grep', '-n', '-i', '-F', '--', query]).catch(() => '');
 				return out.slice(0, 5000) || `No matches for "${query}"`;
 			}
 			return `Unsupported tool in worktree: ${name}`;

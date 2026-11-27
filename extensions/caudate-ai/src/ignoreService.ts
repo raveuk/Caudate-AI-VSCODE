@@ -1,11 +1,11 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { AetherSettings } from './types';
+import { CaudateSettings } from './types';
 
 const DEFAULT_SECRET_PATTERNS: readonly RegExp[] = [
 	/(^|\/)\.env($|\.)/i,
@@ -66,12 +66,12 @@ export class IgnoreAndSecurityService {
 		if (this.isIgnored(relPath, workspaceRoot, respectIgnoreFiles)) {
 			throw new Error(
 				`Access blocked by Caudate secret/ignore policy for "${relPath}". ` +
-				`Files matching .caudateignore, .aetherignore, .cursorignore, or secret patterns (.env, *.key, *.pem) are protected.`
+				`Files matching .caudateignore, .cursorignore, or secret patterns (.env, *.key, *.pem) are protected.`
 			);
 		}
 	}
 
-	public evaluateCommand(command: string, settings: AetherSettings): { decision: CommandDecision; reason: string } {
+	public evaluateCommand(command: string, settings: CaudateSettings): { decision: CommandDecision; reason: string } {
 		const trimmed = command.trim();
 		if (!trimmed) {
 			return { decision: 'deny', reason: 'Empty command' };
@@ -131,7 +131,7 @@ export class IgnoreAndSecurityService {
 		this.lastLoadedAt = now;
 		this.cachedPatterns = [];
 
-		for (const fileName of ['.caudateignore', '.aetherignore', '.cursorignore']) {
+		for (const fileName of ['.caudateignore', '.cursorignore']) {
 			const full = path.join(workspaceRoot, fileName);
 			try {
 				if (!fs.existsSync(full)) {

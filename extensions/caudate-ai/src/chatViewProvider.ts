@@ -1,5 +1,5 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
@@ -8,13 +8,14 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { AgentToolExecutor } from './agentTools';
-import { AetherGitSuite } from './gitSuite';
+import { CaudateGitSuite } from './gitSuite';
 import { IgnoreAndSecurityService } from './ignoreService';
-import { AetherLLMClient } from './llmClient';
+import { CaudateLLMClient } from './llmClient';
 import { McpClientManager } from './mcpClient';
 import { RulesAndSkillsService } from './rulesAndSkills';
+import { StarterPacksAndSyncService } from './starterPacks';
 import {
-	AetherSettings,
+	CaudateSettings,
 	ArtifactCard,
 	ChatMessageParam,
 	ChatMode,
@@ -33,40 +34,52 @@ import { SemanticVectorIndex } from './vectorIndex';
 import { WorkspaceIndex } from './workspaceIndex';
 import { ParallelWorktreeManager } from './worktreeManager';
 
-const SESSIONS_KEY = 'aether.chatSessions.v1';
+const SESSIONS_KEY = 'caudate.chatSessions.v1';
 const MAX_SESSIONS = 30;
 
 interface ApprovalWaiter {
 	resolve: (approved: boolean) => void;
 }
 
-type DrawerName = 'settings' | 'history' | 'agents' | 'notepads';
+type DrawerName = 'settings' | 'history' | 'agents' | 'notepads' | 'packs';
 
-export class AetherChatViewProvider implements vscode.WebviewViewProvider {
-	public static readonly viewType = 'aether.chatView';
+export class CaudateChatViewProvider implements vscode.WebviewViewProvider {
+	public static readonly viewType = 'caudate.chatView';
 
 	private view: vscode.WebviewView | undefined;
 	private sessions: ChatSession[] = [];
 	private activeSessionId: string;
 	private activeAbort: AbortController | undefined;
 	private pendingApprovals = new Map<string, ApprovalWaiter>();
+	private activePendingApproval: { id: string; summary: string } | undefined;
 	private discoveredModels: Partial<Record<ProviderId, DiscoveredModel[]>> = {};
 	private pendingViewAction: DrawerName | undefined;
 	private reviewIndex = 0;
 
 	constructor(
 		private readonly context: vscode.ExtensionContext,
-		private readonly llm: AetherLLMClient,
+		private readonly llm: CaudateLLMClient,
 		private readonly workspaceIndex: WorkspaceIndex,
 		private readonly toolExecutor: AgentToolExecutor,
 		private readonly ignoreService: IgnoreAndSecurityService,
 		private readonly rulesService: RulesAndSkillsService,
 		private readonly vectorIndex: SemanticVectorIndex,
 		private readonly mcpClient: McpClientManager,
-		private readonly gitSuite: AetherGitSuite,
-		private readonly worktreeManager: ParallelWorktreeManager
+		private readonly gitSuite: CaudateGitSuite,
+		private readonly worktreeManager: ParallelWorktreeManager,
+		private readonly starterPacks: StarterPacksAndSyncService
 	) {
-		this.sessions = this.context.workspaceState.get<ChatSession[]>(SESSIONS_KEY, []);
+		const wsSessions = this.context.workspaceState.get<ChatSession[]>(SESSIONS_KEY, []);
+		const globalFallback = this.context.globalState.get<ChatSession[]>(SESSIONS_KEY, []);
+		const legacyWs = this.context.workspaceState.get<ChatSession[]>('aether.chatSessions.v1', []);
+		const legacyGlobal = this.context.globalState.get<ChatSession[]>('aether.chatSessions.v1', []);
+		this.sessions = wsSessions.length > 0
+			? wsSessions
+			: globalFallback.length > 0
+				? globalFallback
+				: legacyWs.length > 0
+					? legacyWs
+					: legacyGlobal;
 		if (this.sessions.length === 0) {
 			const fresh = createEmptySession('agent');
 			this.sessions.push(fresh);
@@ -78,6 +91,7 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 		this.llm.onDidChangeSettings(() => void this.pushState());
 		this.vectorIndex.onDidUpdateStatus(() => void this.pushState());
 		this.worktreeManager.onDidChange(() => void this.pushState());
+		vscode.workspace.onDidChangeWorkspaceFolders(() => void this.pushState());
 	}
 
 	public resolveWebviewView(webviewView: vscode.WebviewView): void {
@@ -100,7 +114,7 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	public async focus(mode?: ChatMode): Promise<void> {
-		await vscode.commands.executeCommand('aether.chatView.focus');
+		await vscode.commands.executeCommand('caudate.chatView.focus');
 		if (mode) {
 			const session = this.getActiveSession();
 			session.mode = mode;
@@ -112,7 +126,7 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 
 	public async openPanelDrawer(drawer: DrawerName): Promise<void> {
 		this.pendingViewAction = drawer;
-		await vscode.commands.executeCommand('aether.chatView.focus');
+		await vscode.commands.executeCommand('caudate.chatView.focus');
 		this.post({ type: 'openDrawer', drawer });
 	}
 
@@ -228,7 +242,9 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 	}
 
 	private async saveSessions(): Promise<void> {
-		await this.context.workspaceState.update(SESSIONS_KEY, this.sessions.slice(0, MAX_SESSIONS));
+		const trimmed = this.sessions.slice(0, MAX_SESSIONS);
+		await this.context.workspaceState.update(SESSIONS_KEY, trimmed);
+		await this.context.globalState.update(SESSIONS_KEY, trimmed);
 	}
 
 	private post(message: unknown): void {
@@ -266,10 +282,12 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 		const activeFile = activeEditor
 			? (root ? path.relative(root, activeEditor.document.fileName).replace(/\\/g, '/') : path.basename(activeEditor.document.fileName))
 			: undefined;
+		const contextWindowTokens = await this.llm.getModelContextLength(settings);
 
 		this.post({
 			type: 'state',
 			settings,
+			contextWindowTokens,
 			presets: PROVIDER_PRESETS,
 			discoveredModels: this.discoveredModels,
 			session: activeSession,
@@ -281,13 +299,16 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 				mode: s.mode,
 			})),
 			activeFile,
+			workspaceRoot: root ?? null,
 			isStreaming: Boolean(this.activeAbort),
+			pendingApproval: this.activePendingApproval ?? null,
 			tokenEstimate: this.estimateSessionTokens(activeSession),
 			pendingEdits: this.collectPendingEdits(activeSession),
 			notepads: this.rulesService.getNotepads(),
 			mcpServers: this.mcpClient.getStatuses(),
 			vectorStatus: this.vectorIndex.getStatus(),
 			worktreeTasks: this.worktreeManager.getTasks(),
+			starterPacksInfo: this.starterPacks.getInfo(),
 		});
 	}
 
@@ -300,6 +321,8 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 			waiter.resolve(false);
 		}
 		this.pendingApprovals.clear();
+		this.activePendingApproval = undefined;
+		this.post({ type: 'pendingApproval', approval: null });
 		this.post({ type: 'streaming', value: false });
 	}
 
@@ -367,7 +390,7 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 				break;
 			}
 			case 'updateSettings': {
-				const payload = (msg.settings ?? {}) as Partial<AetherSettings> & { apiKey?: string };
+				const payload = (msg.settings ?? {}) as Partial<CaudateSettings> & { apiKey?: string };
 				await this.llm.updateSettings(payload);
 				await this.pushState();
 				break;
@@ -480,14 +503,29 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 			}
 			case 'reviewUndoAll': {
 				const session = this.getActiveSession();
-				const pending = this.collectPendingEdits(session);
-				for (const rec of pending.reverse()) {
-					await this.toolExecutor.revertEdit(rec.id);
-					this.markEditReverted(rec.id);
+				const allPending: FileEditRecord[] = [];
+				for (const t of session.turns) {
+					for (const c of t.toolCards ?? []) {
+						if (c.editRecord && !c.editRecord.reverted && !c.editRecord.accepted) {
+							allPending.push(c.editRecord);
+						}
+					}
+				}
+				let reverted = 0;
+				for (let i = allPending.length - 1; i >= 0; i--) {
+					const rec = allPending[i];
+					if (await this.toolExecutor.revertEdit(rec.id)) {
+						this.markEditReverted(rec.id);
+						reverted++;
+					}
 				}
 				await this.saveSessions();
 				await this.pushState();
-				vscode.window.showInformationMessage(`Reverted ${pending.length} file edit(s).`);
+				if (reverted > 0) {
+					vscode.window.showInformationMessage(`Reverted ${reverted} file edit${reverted === 1 ? '' : 's'}.`);
+				} else if (allPending.length > 0) {
+					vscode.window.showWarningMessage('Could not revert edits from an earlier window session (diff snapshots are cleared on reload).');
+				}
 				break;
 			}
 			case 'reviewNextFile': {
@@ -518,6 +556,32 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 			}
 			case 'applyCodeBlock': {
 				await this.applyCodeToActiveEditor(String(msg.code ?? ''));
+				break;
+			}
+			case 'saveCodeToFile': {
+				const code = String(msg.code ?? '');
+				let relPath = String(msg.filePath ?? '').trim();
+				if (!relPath) {
+					const picked = await vscode.window.showInputBox({
+						title: 'Save Code Block to Project Explorer',
+						prompt: 'Enter a relative file path inside your project (e.g. index.html, src/app.py)',
+						placeHolder: 'src/app.py',
+					});
+					if (!picked || !picked.trim()) {
+						break;
+					}
+					relPath = picked.trim();
+				}
+				const cpId = `cp_save_${Date.now()}`;
+				this.toolExecutor.registerCheckpoint(cpId);
+				const res = await this.toolExecutor.execute('write_file', { path: relPath, content: code }, cpId);
+				this.workspaceIndex.flushPendingWorkspaceMount();
+				await this.pushState();
+				if (res.isError) {
+					vscode.window.showErrorMessage(res.output);
+				} else {
+					vscode.window.showInformationMessage(`Saved ${relPath} to Project Explorer.`);
+				}
 				break;
 			}
 			case 'approveArtifactPlan': {
@@ -604,6 +668,114 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 				await this.pushState();
 				break;
 			}
+			case 'installStarterPack': {
+				const packId = String(msg.packId ?? '');
+				let targetRoot = this.workspaceIndex.getWorkspaceRoot();
+				if (!targetRoot) {
+					const picked = await vscode.window.showOpenDialog({
+						canSelectFiles: false,
+						canSelectFolders: true,
+						canSelectMany: false,
+						title: 'Select Project Folder for Starter Pack',
+						openLabel: 'Install Pack Here',
+					});
+					if (!picked || picked.length === 0) {
+						const cancelMsg = 'Pack install cancelled (no folder selected).';
+						this.post({ type: 'packResult', packId, ok: false, message: cancelMsg });
+						break;
+					}
+					targetRoot = picked[0].fsPath;
+				}
+				const res = await this.starterPacks.installStarterPack(packId, targetRoot);
+				this.post({ type: 'packResult', packId, ok: res.ok, message: res.message });
+				if (res.ok) {
+					const action = await vscode.window.showInformationMessage(res.message, 'Open Folder');
+					if (action === 'Open Folder' && !this.workspaceIndex.getWorkspaceRoot()) {
+						await vscode.commands.executeCommand('vscode.openFolder', vscode.Uri.file(targetRoot), { forceNewWindow: false });
+					}
+				} else {
+					vscode.window.showWarningMessage(res.message);
+				}
+				break;
+			}
+			case 'exportSyncBundle': {
+				const settings = await this.llm.getSettings();
+				const safeSettings = { ...settings, hasApiKey: undefined };
+				const res = await this.starterPacks.exportEncryptedBundle({
+					settings: safeSettings,
+					notepads: this.rulesService.getNotepads(),
+				});
+				this.post({ type: 'syncNotice', ok: res.ok, message: res.message });
+				break;
+			}
+			case 'importSyncBundle': {
+				const res = await this.starterPacks.importEncryptedBundle();
+				if (res.ok && res.data) {
+					const bundle = res.data as { settings?: Partial<CaudateSettings>; notepads?: Array<{ id?: string; title: string; content: string }> };
+					if (bundle.settings && typeof bundle.settings === 'object') {
+						await this.llm.updateSettings(bundle.settings);
+					}
+					if (Array.isArray(bundle.notepads)) {
+						for (const np of bundle.notepads) {
+							if (np && typeof np.title === 'string' && typeof np.content === 'string') {
+								await this.rulesService.saveNotepad({ title: np.title, content: np.content });
+							}
+						}
+					}
+					await this.pushState();
+				}
+				this.post({ type: 'syncNotice', ok: res.ok, message: res.message });
+				break;
+			}
+			case 'checkUpdates': {
+				const upd = await this.starterPacks.checkForUpdates();
+				const msgText = upd.error
+					? upd.error
+					: upd.updateAvailable
+						? `Update available: Caudate IDE v${upd.latestVersion} (current: v${upd.currentVersion}).`
+						: `You are up to date (Caudate IDE v${upd.currentVersion}).`;
+				this.post({ type: 'updateResult', ...upd, message: msgText });
+				break;
+			}
+			case 'openExternalUrl': {
+				const rawUrl = String(msg.url ?? '').trim();
+				try {
+					const parsed = new URL(rawUrl);
+					if (parsed.protocol === 'https:') {
+						await vscode.env.openExternal(vscode.Uri.parse(parsed.toString()));
+					}
+				} catch {
+					// Ignore invalid URL
+				}
+				break;
+			}
+			case 'openWorkspaceFolder': {
+				const picked = await vscode.window.showOpenDialog({
+					canSelectFiles: false,
+					canSelectFolders: true,
+					canSelectMany: false,
+					title: 'Open Project Folder in Caudate IDE',
+					openLabel: 'Open Folder',
+				});
+				if (picked && picked.length > 0) {
+					this.workspaceIndex.mountFolderInPlace(picked[0].fsPath);
+					await this.pushState();
+				}
+				break;
+			}
+			case 'createProjectFolder': {
+				const name = await vscode.window.showInputBox({
+					title: 'Caudate IDE · Create New Project Folder',
+					prompt: 'Enter a folder name (created under ~/CaudateProjects/ and opened in Explorer immediately)',
+					placeHolder: 'my-website',
+					value: 'my-project',
+				});
+				if (name && name.trim()) {
+					await this.workspaceIndex.ensureWorkspaceFolder(name.trim());
+					await this.pushState();
+				}
+				break;
+			}
 		}
 	}
 
@@ -619,7 +791,7 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 			}
 			if (cmd === 'index') {
 				const status = await this.vectorIndex.rebuildIndex();
-				vscode.window.showInformationMessage(`Aether Index rebuilt: ${status.indexedFiles} files, ${status.indexedChunks} chunks.`);
+				vscode.window.showInformationMessage(`Caudate Index rebuilt: ${status.indexedFiles} files, ${status.indexedChunks} chunks.`);
 				return;
 			}
 			if (cmd === 'review') {
@@ -648,12 +820,16 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 					await this.openPanelDrawer('agents');
 					return;
 				}
-				await this.worktreeManager.spawnTask(rest);
-				await this.openPanelDrawer('agents');
+				try {
+					await this.worktreeManager.spawnTask(rest);
+					await this.openPanelDrawer('agents');
+				} catch (err) {
+					vscode.window.showErrorMessage(`Could not start worktree agent: ${err instanceof Error ? err.message : String(err)}`);
+				}
 				return;
 			}
 
-			// Custom .aether/commands/<name>.md
+			// Custom .caudate/commands/<name>.md
 			const allCmds = await this.rulesService.listSlashCommands(this.workspaceIndex.getWorkspaceRoot());
 			const custom = allCmds.find(c => !c.builtin && c.name.toLowerCase() === cmd);
 			if (custom?.template) {
@@ -794,9 +970,14 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 
 			const priorTurns = session.turns.slice(0, -2).slice(-14);
 			for (const t of priorTurns) {
+				let contentText = t.content || '';
+				if (t.role === 'assistant' && t.toolCards && t.toolCards.length > 0) {
+					const summaryLines = t.toolCards.map(c => `[${c.status}] ${c.summary}${c.output ? ` -> ${c.output.slice(0, 180)}` : ''}`);
+					contentText = `${contentText}\n\nTool execution summary:\n${summaryLines.join('\n')}`.trim();
+				}
 				apiMessages.push({
 					role: t.role,
-					content: t.content || '(empty)',
+					content: contentText || '(no output)',
 				});
 			}
 
@@ -818,7 +999,8 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 			}
 
 			const maxSteps = mode === 'agent' ? settings.agentMaxSteps : 1;
-			const tools = mode === 'agent' ? this.toolExecutor.getAllToolSchemas() : undefined;
+			const wantsBrowser = /\b(browser|web|url|http|localhost|click|screenshot|page|website|ui|preview|render|dom)\b/i.test(userText);
+			const tools = mode === 'agent' ? this.toolExecutor.getAllToolSchemas(wantsBrowser) : undefined;
 
 			for (let step = 0; step < maxSteps; step++) {
 				if (abort.signal.aborted) {
@@ -842,14 +1024,42 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 
 				assistantTurn.model = result.model;
 
-				if (!tools || result.toolCalls.length === 0) {
+				// If inline <tool_call> tags were stripped from result.text, keep displayed assistant text clean
+				if (step === 0 && result.toolCalls.length > 0 && /<tool_call>/i.test(assistantTurn.content)) {
+					assistantTurn.content = result.text;
+					this.post({ type: 'turnUpdate', turn: assistantTurn });
+				}
+
+				let effectiveToolCalls = tools ? result.toolCalls : [];
+				let synthesizedFromMarkdown = false;
+
+				// Universal fallback ONLY on step 0 (when the model never used native tools in this turn —
+				// e.g. gemma3:27b or models that emit labeled markdown code blocks instead of write_file).
+				// Never run on step > 0 summaries so post-edit summaries cannot overwrite files!
+				if (tools && step === 0 && effectiveToolCalls.length === 0 && result.text.trim()) {
+					const extractedFiles = extractFileBlocksFromMarkdown(result.text, userText);
+					if (extractedFiles.length > 0) {
+						synthesizedFromMarkdown = true;
+						effectiveToolCalls = extractedFiles.map((f, idx) => ({
+							id: `md_write_${Date.now()}_${idx}`,
+							name: 'write_file',
+							arguments: JSON.stringify({ path: f.path, content: f.content }),
+						}));
+					}
+				}
+
+				if (!tools || effectiveToolCalls.length === 0) {
+					if (step === 0 && !assistantTurn.content.trim() && !assistantTurn.thinking?.trim() && (!assistantTurn.toolCards || assistantTurn.toolCards.length === 0)) {
+						assistantTurn.error = `Model "${result.model}" returned an empty response. Try sending again or switch to another model in the dropdown below.`;
+						this.post({ type: 'turnUpdate', turn: assistantTurn });
+					}
 					break;
 				}
 
 				apiMessages.push({
 					role: 'assistant',
 					content: result.text || null,
-					tool_calls: result.toolCalls.map(tc => ({
+					tool_calls: effectiveToolCalls.map(tc => ({
 						id: tc.id,
 						type: 'function',
 						function: { name: tc.name, arguments: tc.arguments },
@@ -860,15 +1070,21 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 					assistantTurn.content += '\n\n';
 				}
 
-				for (const tc of result.toolCalls) {
+				for (const tc of effectiveToolCalls) {
 					if (abort.signal.aborted) {
 						break;
 					}
 					let parsedArgs: Record<string, unknown> = {};
+					let parseErr: string | undefined;
 					try {
-						parsedArgs = tc.arguments ? JSON.parse(tc.arguments) : {};
-					} catch {
-						parsedArgs = {};
+						const rawParsed: unknown = tc.arguments ? JSON.parse(tc.arguments) : {};
+						if (rawParsed === null || typeof rawParsed !== 'object' || Array.isArray(rawParsed)) {
+							parseErr = 'Tool arguments must be a JSON object.';
+						} else {
+							parsedArgs = rawParsed as Record<string, unknown>;
+						}
+					} catch (e) {
+						parseErr = e instanceof Error ? e.message : String(e);
 					}
 
 					const desc = this.toolExecutor.describeToolCall(tc.name, parsedArgs);
@@ -883,6 +1099,19 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 					assistantTurn.toolCards = assistantTurn.toolCards ?? [];
 					assistantTurn.toolCards.push(card);
 					this.post({ type: 'turnUpdate', turn: assistantTurn });
+
+					if (parseErr) {
+						card.status = 'error';
+						card.output = `Invalid JSON arguments for ${tc.name}: ${parseErr}. Please emit valid JSON arguments.`;
+						this.post({ type: 'turnUpdate', turn: assistantTurn });
+						apiMessages.push({
+							role: 'tool',
+							tool_call_id: tc.id,
+							name: tc.name,
+							content: card.output,
+						});
+						continue;
+					}
 
 					// Evaluate command allowlist/denylist or write permissions
 					let needsApproval = false;
@@ -901,12 +1130,16 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 							continue;
 						}
 						needsApproval = evalRes.decision === 'ask';
-					} else if ((tc.name === 'write_file' || tc.name === 'edit_file') && !settings.autoApproveWrites) {
+					} else if ((tc.name === 'write_file' || tc.name === 'edit_file' || tc.name === 'delete_file' || tc.name === 'rename_file') && !settings.autoApproveWrites) {
 						needsApproval = true;
 					}
 
 					if (needsApproval) {
+						this.activePendingApproval = { id: tc.id, summary: desc.summary };
+						this.post({ type: 'pendingApproval', approval: this.activePendingApproval });
 						const approved = await this.waitForApproval(tc.id, abort.signal);
+						this.activePendingApproval = undefined;
+						this.post({ type: 'pendingApproval', approval: null });
 						if (!approved) {
 							card.status = 'denied';
 							card.output = 'User denied this action.';
@@ -948,6 +1181,11 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 						content: toolResult.output.slice(0, 14_000),
 					});
 				}
+
+				// If files were materialized from a non-tool markdown response, finish cleanly without re-prompting
+				if (synthesizedFromMarkdown) {
+					break;
+				}
 			}
 
 			// In Plan mode, attach an Antigravity-style interactive Implementation Plan Artifact Card
@@ -972,6 +1210,8 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 			session.updatedAt = Date.now();
 			await this.saveSessions();
 			await this.pushState();
+			// Mount any newly auto-created project folder into Explorer AFTER all writes & session saves complete
+			this.workspaceIndex.flushPendingWorkspaceMount();
 		}
 	}
 
@@ -997,7 +1237,7 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 
 	private async buildSystemPrompt(
 		mode: ChatMode,
-		settings: AetherSettings,
+		settings: CaudateSettings,
 		activeFiles: string[],
 		compactedSummary?: string
 	): Promise<string> {
@@ -1005,16 +1245,42 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 		const rules = await this.rulesService.loadScopedRules(root, activeFiles);
 
 		const modeGuidance = mode === 'agent'
-			? 'You are Caudate AI Agent inside Caudate IDE (a Cursor & Antigravity-style VS Code fork). You can autonomously read/edit/create files, search code, inspect VS Code diagnostics, run terminal commands, verify live web apps with built-in browser tools (browser_navigate/click/type/screenshot), and invoke connected MCP server tools. Always inspect diagnostics or run tests after significant changes.'
+			? [
+				'You are Caudate AI Agent inside Caudate IDE (an autonomous VS Code IDE like Cursor & Antigravity).',
+				'Follow this autonomous engineering workflow on every coding or build task:',
+				'1. INSPECT FIRST: Use list_dir, read_file, codebase_search, or search_files to understand existing files before editing. If the user provides an http(s) URL, call fetch_url to read it instead of guessing.',
+				'2. CREATE & EDIT REAL FILES: Always use write_file, edit_file, rename_file, and delete_file with clean relative paths (e.g. "index.html", "src/app.ts", "requirements.txt"). Write complete, production-ready code — never leave "// TODO" stubs and never announce file writes without executing them in the same turn.',
+				'3. INSTALL DEPENDENCIES: When creating or updating an app that needs packages (npm/pnpm/yarn/pip/cargo), run the install command via run_terminal_command (e.g. "npm install" or "pip install -r requirements.txt").',
+				'4. VERIFY & SELF-HEAL: After editing code, call get_diagnostics and run build/test/typecheck commands via run_terminal_command. If any error appears, fix it automatically and re-verify before finishing.',
+				'5. RUN & PREVIEW APPS: To launch a web server or app (e.g. "npm run dev", "python -m http.server 3000"), call run_terminal_command with background=true so it stays running in the Integrated Terminal, and optionally verify live UI with browser_navigate / browser_screenshot.',
+				'6. NON-TOOL MODEL FALLBACK: If native tool calling is unavailable on your model, ALWAYS label every code block with ```<lang>:<relative/path> (e.g. ```html:index.html) and Caudate IDE will automatically create/update those files inside the Project Explorer.',
+				'7. CONCISE SUMMARY: Finish with a brief summary of files created/updated, commands run, and how to open or run the app.',
+			].join('\n')
 			: mode === 'plan'
 				? 'You are Caudate AI in Plan Mode. Produce a clear, structured Implementation Plan in Markdown with sections: ## Goal, ## Proposed Changes (grouped by file path), ## Task Checklist (- [ ] items), and ## Verification Plan. Be concrete and actionable.'
-				: 'You are Caudate AI in Ask Mode. Answer questions concisely and accurately using the provided codebase context.';
+				: 'You are Caudate AI in Ask Mode (read-only Q&A). Answer questions concisely and accurately using the provided codebase context. IMPORTANT: You do NOT have file-write tools in Ask Mode — never claim you created or modified files on disk. If the user asks you to build or create files, provide the code blocks clearly (labeled with ```lang:filename) and remind them they can click "Save" on any code block or switch to Agent mode (top-left tab) to create/edit files automatically in the Project Explorer.';
 
 		const parts = [
 			modeGuidance,
 			`Operating system: ${process.platform}.`,
-			root ? `Workspace root: ${root}` : 'No workspace folder is currently open.',
+			root ? `Workspace root: ${root}` : 'No workspace folder is currently open (writing a file will automatically create and mount a new project folder in Explorer).',
 		];
+		if (root && mode === 'agent') {
+			try {
+				const topEntries = await fs.promises.readdir(root, { withFileTypes: true });
+				const visible = topEntries
+					.filter(e => !e.name.startsWith('.git') && e.name !== 'node_modules' && e.name !== '.venv')
+					.slice(0, 30)
+					.map(e => (e.isDirectory() ? `${e.name}/` : e.name));
+				if (visible.length > 0) {
+					parts.push(`### Workspace Top-Level Files\n${visible.join(', ')}`);
+				} else {
+					parts.push('### Workspace Top-Level Files\n(empty folder — ready for new project files)');
+				}
+			} catch {
+				// Ignore unreadable root
+			}
+		}
 		if (compactedSummary) {
 			parts.push(`### Compacted Earlier Conversation Summary\n${compactedSummary}`);
 		}
@@ -1044,7 +1310,7 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 			} else if (chip.kind === 'file' && chip.filePath) {
 				try {
 					const { absolutePath, relativePath } = this.workspaceIndex.resolvePath(chip.filePath);
-					const respect = vscode.workspace.getConfiguration('aether').get<boolean>('privacy.respectIgnoreFiles', true);
+					const respect = vscode.workspace.getConfiguration('caudate').get<boolean>('privacy.respectIgnoreFiles', true);
 					this.ignoreService.assertAllowedPath(relativePath, root, respect);
 					const text = await fs.promises.readFile(absolutePath, 'utf8');
 					sections.push(`### File: ${chip.filePath}\n\`\`\`\n${text.slice(0, 16_000)}\n\`\`\``);
@@ -1147,21 +1413,54 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 	<title>Caudate AI</title>
 </head>
 <body>
-	<div id="app" class="aether-app">
-		<header class="aether-header">
+	<div id="app" class="caudate-app">
+		<header class="caudate-header">
 			<div class="mode-tabs" role="tablist">
 				<button class="mode-tab active" data-mode="agent" title="Autonomous multi-file agent with tools, browser & MCP">Agent</button>
 				<button class="mode-tab" data-mode="ask" title="Read-only codebase Q&A">Ask</button>
 				<button class="mode-tab" data-mode="plan" title="Generate interactive Implementation Plan artifacts">Plan</button>
 			</div>
 			<div class="header-actions">
+				<button id="btn-packs" class="icon-btn" title="Starter Packs, Encrypted Sync &amp; Updates">📦</button>
 				<button id="btn-new" class="icon-btn" title="New Chat">+</button>
 				<button id="btn-agents" class="icon-btn" title="Parallel Git Worktree Agents">⎇</button>
 				<button id="btn-notepads" class="icon-btn" title="Notepads">📝</button>
 				<button id="btn-history" class="icon-btn" title="Chat History">◷</button>
-				<button id="btn-settings" class="icon-btn" title="Providers, MCP, Index & Security Settings">⚙</button>
+				<button id="btn-settings" class="icon-btn" title="Providers, MCP, Index &amp; Security Settings">⚙</button>
 			</div>
 		</header>
+
+		<!-- Starter Packs & Encrypted Sync Drawer (100% Free & Open Source) -->
+		<div id="drawer-packs" class="drawer hidden">
+			<div class="drawer-header">
+				<span>📦 Starter Packs &amp; Sync</span>
+				<button class="icon-btn drawer-close" data-close="drawer-packs">✕</button>
+			</div>
+			<div class="drawer-body settings-body">
+				<div class="section-title">Curated Starter Packs (1-Click Workspace Setup)</div>
+				<div class="conn-status">Installs production .caudaterules, slash commands, skills &amp; secret shields without overwriting existing files.</div>
+				<div id="packs-list" class="wt-list"></div>
+
+				<hr class="divider" />
+
+				<div class="section-title">Encrypted Cross-Device Sync Bundle</div>
+				<div class="conn-status">Export or restore your Caudate AI settings &amp; Notepads encrypted with AES-256-GCM (Windows ↔ Linux).</div>
+				<div class="settings-row">
+					<button id="btn-sync-export" class="btn-secondary">🔒 Export .caudate-sync</button>
+					<button id="btn-sync-import" class="btn-secondary">📂 Import Bundle</button>
+				</div>
+				<div id="sync-notice" class="conn-status"></div>
+
+				<hr class="divider" />
+
+				<div class="section-title">Updates &amp; Feedback</div>
+				<div class="settings-row">
+					<button id="btn-check-updates" class="btn-secondary">Check for Updates</button>
+					<button id="btn-report-issue" class="btn-secondary">Report Issue ↗</button>
+				</div>
+				<div id="update-status" class="conn-status"></div>
+			</div>
+		</div>
 
 		<!-- Parallel Agents / Git Worktrees Drawer -->
 		<div id="drawer-agents" class="drawer hidden">
@@ -1350,7 +1649,33 @@ export class AetherChatViewProvider implements vscode.WebviewViewProvider {
 			</div>
 		</div>
 
+		<!-- No Workspace Folder Banner -->
+		<div id="workspace-banner" class="workspace-banner hidden">
+			<span>📁 No project folder open</span>
+			<div class="review-actions">
+				<button id="btn-open-folder" class="mini-btn approve">Open Folder</button>
+				<button id="btn-new-folder" class="mini-btn">New Project</button>
+			</div>
+		</div>
+
+		<!-- Ask Mode Read-Only Banner -->
+		<div id="ask-mode-banner" class="workspace-banner hidden">
+			<span>💬 Ask mode is read-only — switch to Agent to create &amp; edit files</span>
+			<div class="review-actions">
+				<button id="btn-switch-agent" class="mini-btn approve">Switch to Agent</button>
+			</div>
+		</div>
+
 		<main id="messages" class="messages-container"></main>
+
+		<!-- Sticky Pending Tool Approval Bar -->
+		<div id="approval-bar" class="approval-bar hidden">
+			<span id="approval-summary" class="approval-summary"></span>
+			<div class="review-actions">
+				<button id="btn-approval-approve" class="mini-btn approve">✓ Approve</button>
+				<button id="btn-approval-deny" class="mini-btn deny">✕ Deny</button>
+			</div>
+		</div>
 
 		<!-- Multi-File Review Bar -->
 		<div id="review-bar" class="review-bar hidden">
@@ -1405,4 +1730,161 @@ function createEmptySession(mode: ChatMode): ChatSession {
 		mode,
 		turns: [],
 	};
+}
+
+const SHELL_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'powershell', 'ps1', 'cmd', 'bat', 'console', 'terminal', 'text', 'plaintext', 'output', 'diff', 'mermaid']);
+const NON_FILE_DOTTED_TOKENS = new Set([
+	'node.js', 'next.js', 'vue.js', 'nuxt.js', 'react.js', 'express.js', 'three.js', 'd3.js', 'chart.js',
+	'angular.js', 'svelte.js', 'solid.js', 'electron.js', 'alpine.js', 'p5.js', 'fabric.js', 'pixi.js',
+	'e.g', 'i.e', 'etc.', 'vs.', 'console.log', 'res.json', 'res.send', 'req.body', 'process.env',
+	'window.location', 'document.body', 'math.max', 'math.min', 'object.keys', 'array.from',
+]);
+
+function sanitizeExtractedFilePath(raw: string): string | undefined {
+	let p = raw.trim().replace(/^['"`(<\[]+|['"`):>\],;]+$/g, '').trim();
+	p = p.replace(/\\/g, '/').replace(/^\.\//, '');
+	if (!p || p.length > 180 || p.includes('..') || p.startsWith('/') || /^[a-zA-Z]:/.test(p)) {
+		return undefined;
+	}
+	if (/[\s*?<>|"]/.test(p)) {
+		return undefined;
+	}
+	if (NON_FILE_DOTTED_TOKENS.has(p.toLowerCase()) || /^v\d+\.\d+/i.test(p)) {
+		return undefined;
+	}
+	// Must look like a real filename with extension or well-known extensionless file
+	const base = path.posix.basename(p);
+	const hasExt = /\.[a-zA-Z][a-zA-Z0-9]{0,9}$/.test(base);
+	const knownSpecial = /^(Dockerfile|Makefile|LICENSE|README)$/i.test(base);
+	if (!hasExt && !knownSpecial) {
+		return undefined;
+	}
+	return p;
+}
+
+/**
+ * Extracts labeled file code blocks from an assistant's Markdown response so even local models
+ * without native OpenAI function-calling support (e.g. gemma3:27b) create & update real files
+ * directly inside the Project Explorer.
+ */
+export function extractFileBlocksFromMarkdown(markdown: string, userPrompt = ''): Array<{ path: string; content: string }> {
+	const results = new Map<string, string>();
+	// Match opening fence of 3+ backticks at line start and closing fence of equal length at line start
+	const fenceRx = /^(`{3,})([^\r\n`]*)\r?\n([\s\S]*?)^\1[ \t]*$/gm;
+	let match: RegExpExecArray | null;
+	const unnamedCodeBlocks: Array<{ lang: string; code: string }> = [];
+
+	while ((match = fenceRx.exec(markdown)) !== null) {
+		const info = (match[2] ?? '').trim();
+		const code = match[3] ?? '';
+		if (!code.trim()) {
+			continue;
+		}
+
+		const langToken = info.split(/[\s:]/)[0].toLowerCase();
+		if (SHELL_LANGS.has(langToken) && !info.includes(':') && !info.includes('=')) {
+			continue;
+		}
+
+		let filePath: string | undefined;
+
+		// 1. Fence info string: ```html:index.html, ```file:src/app.ts, ```ts path="src/a.ts", ```index.html
+		const colonMatch = /^[a-zA-Z0-9_+-]+:([^\s]+)$/.exec(info);
+		if (colonMatch) {
+			filePath = sanitizeExtractedFilePath(colonMatch[1]);
+		}
+		if (!filePath) {
+			const attrMatch = /(?:path|file|filename)\s*=\s*["']?([^"'\s]+)["']?/i.exec(info);
+			if (attrMatch) {
+				filePath = sanitizeExtractedFilePath(attrMatch[1]);
+			}
+		}
+		if (!filePath && info && !info.includes(' ') && info.includes('.')) {
+			filePath = sanitizeExtractedFilePath(info);
+		}
+
+		// 2. First line comment inside code block: <!-- index.html -->, // src/app.ts, /* style.css */, # app.py
+		if (!filePath) {
+			const firstLine = code.split(/\r?\n/, 1)[0]?.trim() ?? '';
+			const commentPatterns = [
+				/^<!--\s*(?:file:\s*)?([^\s]+)\s*-->$/i,
+				/^\/\*\s*(?:file:\s*)?([^\s]+)\s*\*\/$/i,
+				/^\/\/\s*(?:file:\s*)?([^\s]+)$/i,
+				/^#\s*(?:file:\s*)?([^\s]+)$/i,
+			];
+			for (const rx of commentPatterns) {
+				const cm = rx.exec(firstLine);
+				if (cm) {
+					const candidate = sanitizeExtractedFilePath(cm[1]);
+					if (candidate) {
+						filePath = candidate;
+						break;
+					}
+				}
+			}
+		}
+
+		// 3. Explicit filename heading / bold / backtick / "File:" label in the 2 lines directly preceding the fence
+		if (!filePath) {
+			const before = markdown.slice(Math.max(0, match.index - 260), match.index);
+			const prevLines = before.split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(-2).reverse();
+			for (const line of prevLines) {
+				const candidates: string[] = [];
+				for (const bm of line.matchAll(/`([^`]+)`/g)) {
+					candidates.push(bm[1]);
+				}
+				for (const bm of line.matchAll(/\*\*([^*]+)\*\*/g)) {
+					candidates.push(bm[1]);
+				}
+				const explicitFileMatch = /^(?:#{1,6}\s*)?(?:\d+\.\s*|[-*]\s*)?(?:file|filename|create|update|save(?:\s+as)?)\s*:\s*([^\s:]+)/i.exec(line);
+				if (explicitFileMatch) {
+					candidates.push(explicitFileMatch[1]);
+				}
+				const headingOnly = line
+					.replace(/^#{1,6}\s*/, '')
+					.replace(/^(?:\d+\.\s*|[-*]\s*)/, '')
+					.replace(/:$/, '')
+					.trim();
+				if (headingOnly && !headingOnly.includes(' ')) {
+					candidates.push(headingOnly);
+				}
+
+				for (const c of candidates) {
+					const ok = sanitizeExtractedFilePath(c);
+					if (ok) {
+						filePath = ok;
+						break;
+					}
+				}
+				if (filePath) {
+					break;
+				}
+			}
+		}
+
+		if (filePath) {
+			results.set(filePath, code);
+		} else if (langToken) {
+			unnamedCodeBlocks.push({ lang: langToken, code });
+		}
+	}
+
+	// 4. Fallback for single-file "build me a webpage/app" or affirmative follow-up ("yes"/"go ahead") responses with unnamed code blocks
+	if (results.size === 0 && unnamedCodeBlocks.length > 0 && /\b(build|create|make|generate|write|implement|yes|ok|okay|proceed|go ahead|do it)\b/i.test(userPrompt)) {
+		for (const blk of unnamedCodeBlocks) {
+			if (blk.lang === 'html' && !results.has('index.html') && /<html|<!doctype|<body/i.test(blk.code)) {
+				results.set('index.html', blk.code);
+			} else if (blk.lang === 'css' && !results.has('style.css')) {
+				results.set('style.css', blk.code);
+			} else if ((blk.lang === 'js' || blk.lang === 'javascript') && !results.has('script.js')) {
+				results.set('script.js', blk.code);
+			} else if ((blk.lang === 'ts' || blk.lang === 'typescript') && !results.has('index.ts')) {
+				results.set('index.ts', blk.code);
+			} else if ((blk.lang === 'py' || blk.lang === 'python') && !results.has('main.py')) {
+				results.set('main.py', blk.code);
+			}
+		}
+	}
+
+	return [...results.entries()].map(([p, content]) => ({ path: p, content }));
 }

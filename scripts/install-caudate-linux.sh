@@ -29,7 +29,7 @@ cat > "$APP_DIR/caudate-ide.desktop" <<EOF
 Name=Caudate IDE
 Comment=AI-native code editor with autonomous multi-agent workflows and local LLM support
 GenericName=Text Editor
-Exec=${ROOT_DIR}/launch-caudate.sh %F
+Exec="${ROOT_DIR}/launch-caudate.sh" %F
 Icon=caudate-ide
 Type=Application
 StartupNotify=false
@@ -41,7 +41,7 @@ Keywords=caudate;vscode;ai;ide;editor;
 
 [Desktop Action new-empty-window]
 Name=New Empty Window
-Exec=${ROOT_DIR}/launch-caudate.sh --new-window %F
+Exec="${ROOT_DIR}/launch-caudate.sh" --new-window %F
 Icon=caudate-ide
 EOF
 

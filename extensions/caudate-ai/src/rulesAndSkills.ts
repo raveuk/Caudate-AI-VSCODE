@@ -1,5 +1,5 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
@@ -8,7 +8,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { NotepadItem } from './types';
 
-const NOTEPADS_KEY = 'aether.notepads.v1';
+const NOTEPADS_KEY = 'caudate.notepads.v1';
 
 export interface ScopedRule {
 	name: string;
@@ -38,7 +38,11 @@ export class RulesAndSkillsService {
 	constructor(private readonly context: vscode.ExtensionContext) {}
 
 	public getNotepads(): NotepadItem[] {
-		return this.context.workspaceState.get<NotepadItem[]>(NOTEPADS_KEY, []);
+		const current = this.context.workspaceState.get<NotepadItem[]>(NOTEPADS_KEY, []);
+		if (current.length > 0) {
+			return current;
+		}
+		return this.context.workspaceState.get<NotepadItem[]>('aether.notepads.v1', []);
 	}
 
 	public async saveNotepad(notepad: Partial<NotepadItem> & { title: string; content: string }): Promise<NotepadItem[]> {
@@ -76,7 +80,7 @@ export class RulesAndSkillsService {
 		const sections: string[] = [];
 
 		// 1. Root legacy/standard rule files
-		for (const name of ['.caudaterules', '.aetherrules', '.cursorrules', 'AGENTS.md', 'CLAUDE.md']) {
+		for (const name of ['.caudaterules', '.cursorrules', 'AGENTS.md', 'CLAUDE.md']) {
 			const full = path.join(workspaceRoot, name);
 			try {
 				const stat = await fs.promises.stat(full);
@@ -89,8 +93,8 @@ export class RulesAndSkillsService {
 			}
 		}
 
-		// 2. Glob-scoped .caudate/rules/*.md, .aether/rules/*.md and .cursor/rules/*.mdc
-		for (const rulesDir of [path.join(workspaceRoot, '.caudate', 'rules'), path.join(workspaceRoot, '.aether', 'rules'), path.join(workspaceRoot, '.cursor', 'rules')]) {
+		// 2. Glob-scoped .caudate/rules/*.md, .caudate/rules/*.md and .cursor/rules/*.mdc
+		for (const rulesDir of [path.join(workspaceRoot, '.caudate', 'rules'), path.join(workspaceRoot, '.cursor', 'rules')]) {
 			try {
 				const entries = await fs.promises.readdir(rulesDir, { withFileTypes: true });
 				for (const entry of entries) {
@@ -109,29 +113,55 @@ export class RulesAndSkillsService {
 			}
 		}
 
-		// 3. Skills (.aether/skills/*/SKILL.md)
-		const skillsDir = path.join(workspaceRoot, '.aether', 'skills');
-		try {
-			const skillFolders = await fs.promises.readdir(skillsDir, { withFileTypes: true });
-			const skillSummaries: string[] = [];
-			for (const folder of skillFolders) {
-				if (!folder.isDirectory()) {
-					continue;
+		// 3. Skills (.caudate/skills/*.md, .caudate/skills/*/SKILL.md, .caudate/skills/*.md, .caudate/skills/*/SKILL.md)
+		const skillSummaries: string[] = [];
+		const seenSkills = new Set<string>();
+		for (const relBase of ['.caudate/skills']) {
+			const skillsDir = path.join(workspaceRoot, ...relBase.split('/'));
+			try {
+				const entries = await fs.promises.readdir(skillsDir, { withFileTypes: true });
+				for (const entry of entries) {
+					if (entry.isFile() && /\.(md|mdc)$/i.test(entry.name)) {
+						const skillKey = entry.name.replace(/\.(md|mdc)$/i, '').toLowerCase();
+						if (seenSkills.has(skillKey)) {
+							continue;
+						}
+						try {
+							const raw = await fs.promises.readFile(path.join(skillsDir, entry.name), 'utf8');
+							const parsed = parseScopedRule(entry.name, raw);
+							const matched = parsed.alwaysApply || parsed.globs.length === 0 || activeFiles.some(f => matchesAnyGlob(f, parsed.globs));
+							if (matched && parsed.content.trim()) {
+								seenSkills.add(skillKey);
+								sections.push(`### Active Skill (${parsed.name})\n${parsed.content.trim()}`);
+							} else {
+								seenSkills.add(skillKey);
+								skillSummaries.push(`- **${skillKey}** (${relBase}/${entry.name}): ${parsed.content.replace(/\s+/g, ' ').slice(0, 180)}`);
+							}
+						} catch {
+							// Unreadable skill file
+						}
+					} else if (entry.isDirectory()) {
+						const skillKey = entry.name.toLowerCase();
+						if (seenSkills.has(skillKey)) {
+							continue;
+						}
+						const skillFile = path.join(skillsDir, entry.name, 'SKILL.md');
+						try {
+							const raw = await fs.promises.readFile(skillFile, 'utf8');
+							seenSkills.add(skillKey);
+							const firstLines = raw.split(/\r?\n/).slice(0, 12).join('\n');
+							skillSummaries.push(`- **${entry.name}** (${relBase}/${entry.name}/SKILL.md): ${firstLines.replace(/\s+/g, ' ').slice(0, 180)}`);
+						} catch {
+							// No SKILL.md
+						}
+					}
 				}
-				const skillFile = path.join(skillsDir, folder.name, 'SKILL.md');
-				try {
-					const raw = await fs.promises.readFile(skillFile, 'utf8');
-					const firstLines = raw.split(/\r?\n/).slice(0, 12).join('\n');
-					skillSummaries.push(`- **${folder.name}** (.aether/skills/${folder.name}/SKILL.md): ${firstLines.replace(/\s+/g, ' ').slice(0, 180)}`);
-				} catch {
-					// No SKILL.md
-				}
+			} catch {
+				// No skills folder
 			}
-			if (skillSummaries.length > 0) {
-				sections.push(`### Available Workspace Skills (read_file to load full instructions)\n${skillSummaries.join('\n')}`);
-			}
-		} catch {
-			// No skills folder
+		}
+		if (skillSummaries.length > 0) {
+			sections.push(`### Available Workspace Skills (read_file to load full instructions)\n${skillSummaries.join('\n')}`);
 		}
 
 		return sections.join('\n\n');
@@ -142,25 +172,33 @@ export class RulesAndSkillsService {
 		if (!workspaceRoot) {
 			return commands;
 		}
-		const cmdDir = path.join(workspaceRoot, '.aether', 'commands');
-		try {
-			const entries = await fs.promises.readdir(cmdDir, { withFileTypes: true });
-			for (const entry of entries) {
-				if (!entry.isFile() || !entry.name.endsWith('.md')) {
-					continue;
+		const seenCustom = new Set<string>();
+		for (const relBase of ['.caudate/commands']) {
+			const cmdDir = path.join(workspaceRoot, ...relBase.split('/'));
+			try {
+				const entries = await fs.promises.readdir(cmdDir, { withFileTypes: true });
+				for (const entry of entries) {
+					if (!entry.isFile() || !entry.name.endsWith('.md')) {
+						continue;
+					}
+					const name = entry.name.replace(/\.md$/i, '');
+					const key = name.toLowerCase();
+					if (seenCustom.has(key)) {
+						continue;
+					}
+					const raw = await fs.promises.readFile(path.join(cmdDir, entry.name), 'utf8');
+					const firstLine = raw.split(/\r?\n/).find(l => l.trim().length > 0)?.replace(/^#+\s*/, '') ?? `Custom workflow: ${name}`;
+					seenCustom.add(key);
+					commands.push({
+						name,
+						description: firstLine.slice(0, 100),
+						builtin: false,
+						template: raw.trim(),
+					});
 				}
-				const name = entry.name.replace(/\.md$/i, '');
-				const raw = await fs.promises.readFile(path.join(cmdDir, entry.name), 'utf8');
-				const firstLine = raw.split(/\r?\n/).find(l => l.trim().length > 0)?.replace(/^#+\s*/, '') ?? `Custom workflow: ${name}`;
-				commands.push({
-					name,
-					description: firstLine.slice(0, 100),
-					builtin: false,
-					template: raw.trim(),
-				});
+			} catch {
+				// No custom commands dir
 			}
-		} catch {
-			// No custom commands dir
 		}
 		return commands;
 	}

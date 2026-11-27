@@ -37,6 +37,11 @@ WHAT THIS INSTALLER CONTAINS
        * AI Git Suite (Commit Message, PR Review, Conflict Resolver)
        * .caudateignore Secret Protection & Command Allowlist/Denylist
 
+   - Built-in Starter Packs & Sync (100% Free & MIT):
+       * Curated 1-Click Starter Packs (.caudaterules, skills, slash commands)
+       * AES-256-GCM Encrypted Cross-Device Sync Bundles (.caudate-sync)
+       * Built-in Release Update Checker
+
 3. COMMAND-LINE INTERFACE & WINDOWS INTEGRATION
    - 'caudate' CLI command (open files or folders from any terminal)
    - Start Menu & Desktop shortcuts

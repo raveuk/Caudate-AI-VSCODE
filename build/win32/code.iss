@@ -16,7 +16,7 @@ DefaultGroupName={#NameLong}
 AllowNoIcons=yes
 OutputDir={#OutputDir}
 OutputBaseFilename=CaudateIDESetup-{#Arch}-{#CaudateVersion}
-Compression=lzma
+Compression=lzma2/fast
 SolidCompression=yes
 AppMutex={code:GetAppMutex}
 SetupMutex={code:GetSetupMutex}
@@ -1410,7 +1410,7 @@ begin
 
   #if "user" == InstallTarget
     if not WizardSilent() and IsAdmin() then begin
-      if MsgBox('This User Installer is not meant to be run as an Administrator. If you would like to install VS Code for all users in this system, download the System Installer instead from https://code.visualstudio.com. Are you sure you want to continue?', mbError, MB_OKCANCEL) = IDCANCEL then begin
+      if MsgBox('This User Installer is not meant to be run as an Administrator. Please run it as your normal Windows user account (or visit https://github.com/raveuk/Caudate-AI-VSCODE/releases for all download options). Are you sure you want to continue?', mbError, MB_OKCANCEL) = IDCANCEL then begin
         Result := False;
       end;
     end;
@@ -1591,10 +1591,16 @@ end;
 
 function ShouldUseWindows11ContextMenu(): Boolean;
 begin
-  // Use Windows 11 context menu only if:
-  // 1. Running on Windows 11 or later
-  // 2. User has NOT forced Windows 10 style context menus
-  Result := IsWindows11OrLater() and not IsWindows10ContextMenuForced();
+  #ifdef AppxPackageName
+    // Use Windows 11 sparse-package context menu only when an MSIX package is bundled:
+    // 1. Running on Windows 11 or later
+    // 2. User has NOT forced Windows 10 style context menus
+    Result := IsWindows11OrLater() and not IsWindows10ContextMenuForced();
+  #else
+    // OSS builds (including Caudate IDE) do not bundle a signed MSIX sparse package,
+    // so register the classic Explorer context menu entries so "Open with Caudate IDE" works on Windows 11.
+    Result := False;
+  #endif
 end;
 
 function HasLegacyFileContextMenu(): Boolean;

@@ -1,16 +1,18 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
 import { spawn } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as vscode from 'vscode';
 import { BROWSER_TOOL_SCHEMAS, BuiltinBrowserAgent } from './browserAgent';
 import { IgnoreAndSecurityService } from './ignoreService';
 import { McpClientManager } from './mcpClient';
 import { FileEditRecord, OpenAIToolSchema } from './types';
+import { SemanticVectorIndex } from './vectorIndex';
 import { WorkspaceIndex } from './workspaceIndex';
 
 export const AGENT_TOOL_SCHEMAS: OpenAIToolSchema[] = [
@@ -64,6 +66,35 @@ export const AGENT_TOOL_SCHEMAS: OpenAIToolSchema[] = [
 	{
 		type: 'function',
 		function: {
+			name: 'delete_file',
+			description: 'Delete an obsolete or temporary file from the workspace (reversible via Caudate Checkpoint/Undo).',
+			parameters: {
+				type: 'object',
+				properties: {
+					path: { type: 'string', description: 'Relative path to the file to delete.' },
+				},
+				required: ['path'],
+			},
+		},
+	},
+	{
+		type: 'function',
+		function: {
+			name: 'rename_file',
+			description: 'Rename or move a file or directory within the workspace.',
+			parameters: {
+				type: 'object',
+				properties: {
+					from: { type: 'string', description: 'Current relative path.' },
+					to: { type: 'string', description: 'New relative path.' },
+				},
+				required: ['from', 'to'],
+			},
+		},
+	},
+	{
+		type: 'function',
+		function: {
 			name: 'list_dir',
 			description: 'List files and subdirectories inside a workspace directory.',
 			parameters: {
@@ -78,7 +109,7 @@ export const AGENT_TOOL_SCHEMAS: OpenAIToolSchema[] = [
 		type: 'function',
 		function: {
 			name: 'search_files',
-			description: 'Search for text or regex pattern across workspace files.',
+			description: 'Search for exact text or regex pattern across workspace files.',
 			parameters: {
 				type: 'object',
 				properties: {
@@ -87,6 +118,49 @@ export const AGENT_TOOL_SCHEMAS: OpenAIToolSchema[] = [
 					is_regex: { type: 'boolean', description: 'Treat query as regular expression.' },
 				},
 				required: ['query'],
+			},
+		},
+	},
+	{
+		type: 'function',
+		function: {
+			name: 'codebase_search',
+			description: 'Semantic vector + hybrid search across the workspace to locate relevant modules, classes, functions, or concepts by natural language.',
+			parameters: {
+				type: 'object',
+				properties: {
+					query: { type: 'string', description: 'Natural language description of what you are looking for.' },
+					top_k: { type: 'number', description: 'Maximum results to return (default 6).' },
+				},
+				required: ['query'],
+			},
+		},
+	},
+	{
+		type: 'function',
+		function: {
+			name: 'web_search',
+			description: 'Search the live web for documentation, library APIs, error fixes, or current information.',
+			parameters: {
+				type: 'object',
+				properties: {
+					query: { type: 'string', description: 'Search query.' },
+				},
+				required: ['query'],
+			},
+		},
+	},
+	{
+		type: 'function',
+		function: {
+			name: 'fetch_url',
+			description: 'Fetch and read the text content of an http(s) documentation page or web URL.',
+			parameters: {
+				type: 'object',
+				properties: {
+					url: { type: 'string', description: 'Full http:// or https:// URL to fetch.' },
+				},
+				required: ['url'],
 			},
 		},
 	},
@@ -107,12 +181,14 @@ export const AGENT_TOOL_SCHEMAS: OpenAIToolSchema[] = [
 		type: 'function',
 		function: {
 			name: 'run_terminal_command',
-			description: 'Execute a shell command in the workspace root (or specified cwd) and return stdout, stderr, and exit code.',
+			description: 'Execute a shell command in the workspace root (e.g. npm install, pip install, pytest, build, scaffold). Set background=true to start a long-running dev server or app in the visible Integrated Terminal without blocking.',
 			parameters: {
 				type: 'object',
 				properties: {
 					command: { type: 'string', description: 'Shell command to run.' },
 					cwd: { type: 'string', description: 'Optional working directory relative to workspace root.' },
+					background: { type: 'boolean', description: 'Set true for long-running dev servers/apps (e.g. npm run dev, python -m http.server) so they keep running in the Integrated Terminal.' },
+					timeout_seconds: { type: 'number', description: 'Optional timeout in seconds for foreground commands (default 120, max 300).' },
 				},
 				required: ['command'],
 			},
@@ -127,13 +203,13 @@ export interface ToolRunResult {
 	screenshotDataUrl?: string;
 }
 
-export class AetherDiffContentProvider implements vscode.TextDocumentContentProvider {
+export class CaudateDiffContentProvider implements vscode.TextDocumentContentProvider {
 	private readonly contents = new Map<string, string>();
 	private readonly _onDidChange = new vscode.EventEmitter<vscode.Uri>();
 	public readonly onDidChange = this._onDidChange.event;
 
 	public set(key: string, content: string): vscode.Uri {
-		const uri = vscode.Uri.parse(`aether-diff:${encodeURIComponent(key)}`);
+		const uri = vscode.Uri.parse(`caudate-diff:${encodeURIComponent(key)}`);
 		this.contents.set(uri.toString(), content);
 		this._onDidChange.fire(uri);
 		return uri;
@@ -150,16 +226,17 @@ export class AgentToolExecutor {
 
 	constructor(
 		private readonly workspaceIndex: WorkspaceIndex,
-		private readonly diffProvider: AetherDiffContentProvider,
+		private readonly diffProvider: CaudateDiffContentProvider,
 		private readonly ignoreService: IgnoreAndSecurityService,
 		private readonly mcpClient: McpClientManager,
-		private readonly browserAgent: BuiltinBrowserAgent
+		private readonly browserAgent: BuiltinBrowserAgent,
+		private readonly vectorIndex?: SemanticVectorIndex
 	) {}
 
-	public getAllToolSchemas(): OpenAIToolSchema[] {
+	public getAllToolSchemas(includeBrowserTools = true): OpenAIToolSchema[] {
 		return [
 			...AGENT_TOOL_SCHEMAS,
-			...BROWSER_TOOL_SCHEMAS,
+			...(includeBrowserTools ? BROWSER_TOOL_SCHEMAS : []),
 			...this.mcpClient.getToolSchemas(),
 		];
 	}
@@ -200,7 +277,7 @@ export class AgentToolExecutor {
 			'vscode.diff',
 			beforeUri,
 			afterUri,
-			`${record.relativePath} (Before ↔ Aether Edit)`
+			`${record.relativePath} (Before ↔ Caudate Edit)`
 		);
 	}
 
@@ -210,11 +287,13 @@ export class AgentToolExecutor {
 			return false;
 		}
 		if (record.existedBefore) {
-			await fs.promises.mkdir(path.dirname(record.absolutePath), { recursive: true });
-			await fs.promises.writeFile(record.absolutePath, record.beforeContent, 'utf8');
+			await writeFileViaVscodeFs(record.absolutePath, record.beforeContent);
+		} else if (vscode.workspace?.fs && typeof vscode.workspace.fs.delete === 'function') {
+			await vscode.workspace.fs.delete(vscode.Uri.file(record.absolutePath), { useTrash: false });
 		} else {
 			await fs.promises.rm(record.absolutePath, { force: true });
 		}
+		void vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer');
 		record.reverted = true;
 		return true;
 	}
@@ -236,7 +315,7 @@ export class AgentToolExecutor {
 
 	public moveCommandToTerminal(command: string): void {
 		const root = this.workspaceIndex.getWorkspaceRoot();
-		const term = vscode.window.activeTerminal ?? vscode.window.createTerminal({ name: 'Aether Agent', cwd: root });
+		const term = vscode.window.activeTerminal ?? vscode.window.createTerminal({ name: 'Caudate Agent', cwd: root });
 		term.show(true);
 		term.sendText(command, true);
 	}
@@ -249,14 +328,24 @@ export class AgentToolExecutor {
 				return { summary: `Write ${String(args.path ?? '')}`, argsPreview: String(args.path ?? '') };
 			case 'edit_file':
 				return { summary: `Edit ${String(args.path ?? '')}`, argsPreview: String(args.path ?? '') };
+			case 'delete_file':
+				return { summary: `Delete ${String(args.path ?? '')}`, argsPreview: String(args.path ?? '') };
+			case 'rename_file':
+				return { summary: `Move ${String(args.from ?? '')} → ${String(args.to ?? '')}`, argsPreview: JSON.stringify(args) };
 			case 'list_dir':
 				return { summary: `List ${String(args.path ?? '.')}`, argsPreview: String(args.path ?? '.') };
 			case 'search_files':
 				return { summary: `Search "${String(args.query ?? '')}"`, argsPreview: JSON.stringify(args) };
+			case 'codebase_search':
+				return { summary: `Codebase Search "${String(args.query ?? '')}"`, argsPreview: JSON.stringify(args) };
+			case 'web_search':
+				return { summary: `Web Search "${String(args.query ?? '')}"`, argsPreview: String(args.query ?? '') };
+			case 'fetch_url':
+				return { summary: `Fetch ${String(args.url ?? '')}`, argsPreview: String(args.url ?? '') };
 			case 'get_diagnostics':
 				return { summary: args.path ? `Diagnostics: ${String(args.path)}` : 'Workspace Diagnostics', argsPreview: String(args.path ?? 'all') };
 			case 'run_terminal_command':
-				return { summary: `Run: ${String(args.command ?? '')}`, argsPreview: String(args.command ?? ''), command: String(args.command ?? '') };
+				return { summary: `${args.background ? 'Start (bg): ' : 'Run: '}${String(args.command ?? '')}`, argsPreview: String(args.command ?? ''), command: String(args.command ?? '') };
 			case 'browser_navigate':
 				return { summary: `Browser → ${String(args.url ?? '')}`, argsPreview: String(args.url ?? '') };
 			case 'browser_click':
@@ -300,10 +389,20 @@ export class AgentToolExecutor {
 					return await this.runWriteFile(args, checkpointId);
 				case 'edit_file':
 					return await this.runEditFile(args, checkpointId);
+				case 'delete_file':
+					return await this.runDeleteFile(args, checkpointId);
+				case 'rename_file':
+					return await this.runRenameFile(args);
 				case 'list_dir':
 					return await this.runListDir(args);
 				case 'search_files':
 					return await this.runSearchFiles(args);
+				case 'codebase_search':
+					return await this.runCodebaseSearch(args);
+				case 'web_search':
+					return { output: await this.workspaceIndex.searchWeb(String(args.query ?? '')) };
+				case 'fetch_url':
+					return { output: await this.workspaceIndex.fetchAndCacheDoc(String(args.url ?? '')) };
 				case 'get_diagnostics':
 					return { output: this.workspaceIndex.collectDiagnostics(typeof args.path === 'string' ? args.path : undefined) };
 				case 'run_terminal_command':
@@ -320,7 +419,7 @@ export class AgentToolExecutor {
 	}
 
 	private assertSafe(relativePath: string): void {
-		const respect = vscode.workspace.getConfiguration('aether').get<boolean>('privacy.respectIgnoreFiles', true);
+		const respect = vscode.workspace.getConfiguration('caudate').get<boolean>('privacy.respectIgnoreFiles', true);
 		this.ignoreService.assertAllowedPath(relativePath, this.workspaceIndex.getWorkspaceRoot(), respect);
 	}
 
@@ -344,6 +443,12 @@ export class AgentToolExecutor {
 	private async runWriteFile(args: Record<string, unknown>, checkpointId: string): Promise<ToolRunResult> {
 		const filePath = String(args.path ?? '');
 		const newContent = String(args.content ?? '');
+		if (!this.workspaceIndex.getWorkspaceRoot()) {
+			const genericDirs = new Set(['src', 'app', 'lib', 'components', 'pages', 'public', 'styles', 'scripts', 'utils', 'test', 'tests', 'assets', 'css', 'js']);
+			const topSegment = filePath.replace(/\\/g, '/').split('/').find(s => s && s !== '.' && !s.includes('.'));
+			const suggested = topSegment && !genericDirs.has(topSegment.toLowerCase()) ? topSegment : undefined;
+			await this.workspaceIndex.ensureWorkspaceFolder(suggested, true);
+		}
 		const { absolutePath, relativePath } = this.workspaceIndex.resolvePath(filePath);
 		this.assertSafe(relativePath);
 
@@ -352,12 +457,16 @@ export class AgentToolExecutor {
 		try {
 			beforeContent = await fs.promises.readFile(absolutePath, 'utf8');
 			existedBefore = true;
-		} catch {
-			existedBefore = false;
+		} catch (err) {
+			if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+				existedBefore = false;
+			} else {
+				existedBefore = fs.existsSync(absolutePath);
+			}
 		}
 
-		await fs.promises.mkdir(path.dirname(absolutePath), { recursive: true });
-		await fs.promises.writeFile(absolutePath, newContent, 'utf8');
+		await writeFileViaVscodeFs(absolutePath, newContent);
+		await revealAndOpenWrittenFile(absolutePath);
 
 		const record = this.recordEdit(checkpointId, relativePath, absolutePath, existedBefore, beforeContent, newContent);
 		return {
@@ -380,7 +489,7 @@ export class AgentToolExecutor {
 
 		let afterContent: string;
 		if (beforeContent.includes(target)) {
-			afterContent = beforeContent.replace(target, replacement);
+			afterContent = beforeContent.replace(target, () => replacement);
 		} else {
 			const normBefore = beforeContent.replace(/\r\n/g, '\n');
 			const normTarget = target.replace(/\r\n/g, '\n');
@@ -392,13 +501,14 @@ export class AgentToolExecutor {
 			}
 			const usesCrlf = beforeContent.includes('\r\n');
 			const normRepl = replacement.replace(/\r\n/g, '\n');
-			afterContent = normBefore.replace(normTarget, normRepl);
+			afterContent = normBefore.replace(normTarget, () => normRepl);
 			if (usesCrlf) {
 				afterContent = afterContent.replace(/\n/g, '\r\n');
 			}
 		}
 
-		await fs.promises.writeFile(absolutePath, afterContent, 'utf8');
+		await writeFileViaVscodeFs(absolutePath, afterContent);
+		await revealAndOpenWrittenFile(absolutePath);
 		const record = this.recordEdit(checkpointId, relativePath, absolutePath, true, beforeContent, afterContent);
 		return {
 			output: `Edited ${relativePath} (+${record.addedLines} -${record.removedLines})`,
@@ -406,8 +516,78 @@ export class AgentToolExecutor {
 		};
 	}
 
+	private async runDeleteFile(args: Record<string, unknown>, checkpointId: string): Promise<ToolRunResult> {
+		const filePath = String(args.path ?? '');
+		const { absolutePath, relativePath } = this.workspaceIndex.resolvePath(filePath);
+		this.assertSafe(relativePath);
+
+		const stat = await fs.promises.stat(absolutePath);
+		if (!stat.isFile()) {
+			return { output: `delete_file only deletes files (not directories): ${relativePath}`, isError: true };
+		}
+		const beforeContent = await fs.promises.readFile(absolutePath, 'utf8');
+		if (vscode.workspace?.fs && typeof vscode.workspace.fs.delete === 'function') {
+			await vscode.workspace.fs.delete(vscode.Uri.file(absolutePath), { useTrash: false });
+		} else {
+			await fs.promises.rm(absolutePath, { force: true });
+		}
+		void vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer');
+		const record = this.recordEdit(checkpointId, relativePath, absolutePath, true, beforeContent, '');
+		return {
+			output: `Deleted ${relativePath} (-${record.removedLines} lines; reversible via Checkpoint/Revert)`,
+			editRecord: record,
+		};
+	}
+
+	private async runRenameFile(args: Record<string, unknown>): Promise<ToolRunResult> {
+		const fromRaw = String(args.from ?? '');
+		const toRaw = String(args.to ?? '');
+		if (!fromRaw || !toRaw) {
+			return { output: 'rename_file requires both "from" and "to" paths.', isError: true };
+		}
+		const src = this.workspaceIndex.resolvePath(fromRaw);
+		const dst = this.workspaceIndex.resolvePath(toRaw);
+		this.assertSafe(src.relativePath);
+		this.assertSafe(dst.relativePath);
+
+		await fs.promises.mkdir(path.dirname(dst.absolutePath), { recursive: true });
+		if (vscode.workspace?.fs && typeof vscode.workspace.fs.rename === 'function') {
+			await vscode.workspace.fs.rename(vscode.Uri.file(src.absolutePath), vscode.Uri.file(dst.absolutePath), { overwrite: false });
+		} else {
+			await fs.promises.rename(src.absolutePath, dst.absolutePath);
+		}
+		void vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer');
+		return { output: `Renamed ${src.relativePath} → ${dst.relativePath}` };
+	}
+
+	private async runCodebaseSearch(args: Record<string, unknown>): Promise<ToolRunResult> {
+		const query = String(args.query ?? '').trim();
+		if (!query) {
+			return { output: 'Empty codebase_search query.', isError: true };
+		}
+		const topK = Math.max(1, Math.min(15, Number(args.top_k) || 6));
+		if (this.vectorIndex) {
+			const hits = await this.vectorIndex.search(query, topK);
+			if (hits.length === 0) {
+				return { output: `No semantic/lexical matches found for "${query}".` };
+			}
+			const formatted = hits.map(h => `File: ${h.relativePath}:${h.startLine}-${h.endLine}\n${h.snippet}`).join('\n\n');
+			return { output: formatted };
+		}
+		const fallbackHits = await this.workspaceIndex.searchCodebase(query, topK);
+		if (fallbackHits.length === 0) {
+			return { output: `No matches found for "${query}".` };
+		}
+		return {
+			output: fallbackHits.map(h => `File: ${h.relativePath}\n${h.snippet}`).join('\n\n'),
+		};
+	}
+
 	private async runListDir(args: Record<string, unknown>): Promise<ToolRunResult> {
 		const target = typeof args.path === 'string' && args.path.trim() ? args.path : '.';
+		if (!this.workspaceIndex.getWorkspaceRoot()) {
+			await this.workspaceIndex.ensureWorkspaceFolder(undefined, true);
+		}
 		const summary = await this.workspaceIndex.buildFolderSummary(target);
 		return { output: summary };
 	}
@@ -473,10 +653,24 @@ export class AgentToolExecutor {
 		if (!command) {
 			return { output: 'Empty command.', isError: true };
 		}
-		const root = this.workspaceIndex.getWorkspaceRoot();
+		const root = this.workspaceIndex.getWorkspaceRoot() ?? await this.workspaceIndex.ensureWorkspaceFolder(undefined, true);
 		const cwd = typeof args.cwd === 'string' && args.cwd.trim()
 			? this.workspaceIndex.resolvePath(args.cwd).absolutePath
-			: root ?? process.cwd();
+			: root || os.homedir();
+
+		// Background mode for dev servers / long-running apps (runs live in visible VS Code Integrated Terminal)
+		if (args.background === true && typeof vscode.window?.createTerminal === 'function') {
+			const term = vscode.window.createTerminal({ name: 'Caudate App', cwd });
+			term.show(true);
+			term.sendText(command, true);
+			await new Promise(r => setTimeout(r, 2000));
+			void vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer');
+			const out = `Started background process in Integrated Terminal "Caudate App" (cwd: ${cwd}):\n  ${command}\nThe process is running live. You can inspect it in the Terminal panel or open its localhost URL with browser_navigate.`;
+			this.workspaceIndex.recordTerminalOutput(command, out);
+			return { output: out };
+		}
+
+		const timeoutSec = Math.max(10, Math.min(300, Number(args.timeout_seconds) || 120));
 
 		return await new Promise<ToolRunResult>(resolve => {
 			const isWin = process.platform === 'win32';
@@ -496,6 +690,7 @@ export class AgentToolExecutor {
 				}
 				finished = true;
 				clearTimeout(timeout);
+				void vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer');
 				const parts: string[] = [`Exit code: ${code ?? -1}`];
 				if (stdout.trim()) {
 					parts.push(`STDOUT:\n${stdout.slice(0, MAX_OUT)}`);
@@ -516,8 +711,8 @@ export class AgentToolExecutor {
 
 			const timeout = setTimeout(() => {
 				child.kill();
-				finish(-1, '(Timed out after 60s)');
-			}, 60_000);
+				finish(-1, `(Timed out after ${timeoutSec}s — for dev servers, call run_terminal_command with background: true)`);
+			}, timeoutSec * 1000);
 
 			signal?.addEventListener('abort', () => {
 				child.kill();
@@ -596,4 +791,35 @@ function computeLineStats(before: string, after: string): { added: number; remov
 		added: Math.max(0, afterLines.length - common),
 		removed: Math.max(0, beforeLines.length - common),
 	};
+}
+
+/**
+ * Writes through VS Code's native FileService (`vscode.workspace.fs`) when available
+ * so the Project Explorer updates immediately without waiting for OS file watchers.
+ */
+async function writeFileViaVscodeFs(absolutePath: string, content: string): Promise<void> {
+	const dirPath = path.dirname(absolutePath);
+	if (vscode.workspace?.fs && typeof vscode.workspace.fs.writeFile === 'function') {
+		await vscode.workspace.fs.createDirectory(vscode.Uri.file(dirPath));
+		await vscode.workspace.fs.writeFile(vscode.Uri.file(absolutePath), Buffer.from(content, 'utf8'));
+	} else {
+		await fs.promises.mkdir(dirPath, { recursive: true });
+		await fs.promises.writeFile(absolutePath, content, 'utf8');
+	}
+}
+
+async function revealAndOpenWrittenFile(absolutePath: string): Promise<void> {
+	try {
+		const fileUri = vscode.Uri.file(absolutePath);
+		void vscode.commands.executeCommand('workbench.files.action.refreshFilesExplorer');
+		if (vscode.workspace?.workspaceFolders && vscode.workspace.workspaceFolders.length > 0) {
+			void vscode.commands.executeCommand('revealInExplorer', fileUri);
+		}
+		if (typeof vscode.workspace?.openTextDocument === 'function' && typeof vscode.window?.showTextDocument === 'function') {
+			const doc = await vscode.workspace.openTextDocument(fileUri);
+			await vscode.window.showTextDocument(doc, { preview: false, preserveFocus: true });
+		}
+	} catch {
+		// Non-fatal UI reveal/open error
+	}
 }

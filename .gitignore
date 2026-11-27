@@ -61,9 +61,6 @@ dist
 .agent-validation/
 
 # Caudate IDE runtime caches & worktrees
-.aether/cache/
-.aether/worktrees/
-.aether/screenshots/
 .caudate/cache/
 .caudate/worktrees/
 .caudate/screenshots/

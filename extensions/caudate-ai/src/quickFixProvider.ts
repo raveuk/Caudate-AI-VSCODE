@@ -1,12 +1,12 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
 import * as vscode from 'vscode';
 import { InlineEditController } from './inlineEdit';
 
-export class AetherQuickFixProvider implements vscode.CodeActionProvider, vscode.Disposable {
+export class CaudateQuickFixProvider implements vscode.CodeActionProvider, vscode.Disposable {
 	private readonly disposables: vscode.Disposable[] = [];
 
 	constructor(private readonly inlineEdit: InlineEditController) {
@@ -37,7 +37,7 @@ export class AetherQuickFixProvider implements vscode.CodeActionProvider, vscode
 		fixAction.isPreferred = false;
 		fixAction.command = {
 			title: 'Fix with Caudate AI',
-			command: 'aether.quickFixDiagnostic',
+			command: 'caudate.quickFixDiagnostic',
 			arguments: [document.uri, range, summary],
 		};
 
@@ -45,7 +45,7 @@ export class AetherQuickFixProvider implements vscode.CodeActionProvider, vscode
 		chatAction.diagnostics = relevant;
 		chatAction.command = {
 			title: 'Fix Problems in Active File',
-			command: 'aether.fixProblems',
+			command: 'caudate.fixProblems',
 		};
 
 		return [fixAction, chatAction];

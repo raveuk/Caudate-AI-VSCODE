@@ -1,12 +1,12 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
 import { execFile } from 'child_process';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { AetherLLMClient } from './llmClient';
+import { CaudateLLMClient } from './llmClient';
 import { WorkspaceIndex } from './workspaceIndex';
 
 interface ConflictBlock {
@@ -15,13 +15,13 @@ interface ConflictBlock {
 	endLine: number;
 }
 
-export class AetherGitSuite implements vscode.CodeLensProvider, vscode.Disposable {
+export class CaudateGitSuite implements vscode.CodeLensProvider, vscode.Disposable {
 	private readonly _onDidChangeCodeLenses = new vscode.EventEmitter<void>();
 	public readonly onDidChangeCodeLenses = this._onDidChangeCodeLenses.event;
 	private readonly disposables: vscode.Disposable[] = [];
 
 	constructor(
-		private readonly llm: AetherLLMClient,
+		private readonly llm: CaudateLLMClient,
 		private readonly workspaceIndex: WorkspaceIndex
 	) {
 		this.disposables.push(
@@ -132,7 +132,7 @@ export class AetherGitSuite implements vscode.CodeLensProvider, vscode.Disposabl
 		return conflicts.map(c =>
 			new vscode.CodeLens(new vscode.Range(c.startLine, 0, c.startLine, 0), {
 				title: '$(sparkle) Resolve Conflict with Caudate AI',
-				command: 'aether.resolveMergeConflict',
+				command: 'caudate.resolveMergeConflict',
 				arguments: [document.uri, c.startLine, c.endLine],
 			})
 		);
@@ -184,7 +184,7 @@ export class AetherGitSuite implements vscode.CodeLensProvider, vscode.Disposabl
 				const resolved = res.text.trim().replace(/^```[a-zA-Z0-9_-]*\r?\n/, '').replace(/\r?\n```$/, '');
 				if (resolved) {
 					await editor.edit(b => b.replace(targetRange, resolved));
-					vscode.window.showInformationMessage('Resolved merge conflict with Aether AI.');
+					vscode.window.showInformationMessage('Resolved merge conflict with Caudate AI.');
 				}
 			}
 		);

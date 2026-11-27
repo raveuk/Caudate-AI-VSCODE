@@ -1,5 +1,5 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
@@ -13,13 +13,17 @@
 		session: null,
 		sessions: [],
 		activeFile: null,
+		workspaceRoot: null,
 		isStreaming: false,
+		pendingApproval: null,
 		tokenEstimate: 0,
+		contextWindowTokens: 131072,
 		pendingEdits: [],
 		notepads: [],
 		mcpServers: [],
 		vectorStatus: null,
 		worktreeTasks: [],
+		starterPacksInfo: null,
 		chips: [],
 		images: [],
 		popupKind: null, // 'mention' | 'slash'
@@ -38,6 +42,7 @@
 		btnSend: document.getElementById('btn-send'),
 		btnStop: document.getElementById('btn-stop'),
 		btnNew: document.getElementById('btn-new'),
+		btnPacks: document.getElementById('btn-packs'),
 		btnAgents: document.getElementById('btn-agents'),
 		btnNotepads: document.getElementById('btn-notepads'),
 		btnHistory: document.getElementById('btn-history'),
@@ -49,6 +54,15 @@
 		btnCompact: document.getElementById('btn-compact'),
 		tokenFill: document.getElementById('token-fill'),
 		tokenLabel: document.getElementById('token-label'),
+		workspaceBanner: document.getElementById('workspace-banner'),
+		btnOpenFolder: document.getElementById('btn-open-folder'),
+		btnNewFolder: document.getElementById('btn-new-folder'),
+		askModeBanner: document.getElementById('ask-mode-banner'),
+		btnSwitchAgent: document.getElementById('btn-switch-agent'),
+		approvalBar: document.getElementById('approval-bar'),
+		approvalSummary: document.getElementById('approval-summary'),
+		btnApprovalApprove: document.getElementById('btn-approval-approve'),
+		btnApprovalDeny: document.getElementById('btn-approval-deny'),
 		reviewBar: document.getElementById('review-bar'),
 		reviewSummary: document.getElementById('review-summary'),
 		btnReviewNext: document.getElementById('btn-review-next'),
@@ -58,6 +72,14 @@
 		drawerNotepads: document.getElementById('drawer-notepads'),
 		drawerHistory: document.getElementById('drawer-history'),
 		drawerSettings: document.getElementById('drawer-settings'),
+		drawerPacks: document.getElementById('drawer-packs'),
+		packsList: document.getElementById('packs-list'),
+		btnSyncExport: document.getElementById('btn-sync-export'),
+		btnSyncImport: document.getElementById('btn-sync-import'),
+		syncNotice: document.getElementById('sync-notice'),
+		btnCheckUpdates: document.getElementById('btn-check-updates'),
+		btnReportIssue: document.getElementById('btn-report-issue'),
+		updateStatus: document.getElementById('update-status'),
 		wtPrompt: document.getElementById('wt-prompt'),
 		btnSpawnWt: document.getElementById('btn-spawn-wt'),
 		wtList: document.getElementById('wt-list'),
@@ -119,14 +141,56 @@
 		return '';
 	}
 
+	function safeEncode(str) {
+		// Replace unpaired UTF-16 surrogates so encodeURIComponent never throws URIError
+		return encodeURIComponent(String(str ?? '').replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, '\uFFFD'));
+	}
+
+	function detectBlockFilename(info, code, beforeText) {
+		const clean = s => {
+			const p = String(s || '').trim().replace(/^['"`(<\[]+|['"`):>\],;]+$/g, '').replace(/\\/g, '/').replace(/^\.\//, '');
+			if (!p || p.length > 140 || p.includes('..') || p.startsWith('/') || /^[a-zA-Z]:/.test(p) || /[\s*?<>|"]/.test(p)) {
+				return '';
+			}
+			const base = p.split('/').pop() || '';
+			return /\.[a-zA-Z][a-zA-Z0-9]{0,9}$/.test(base) ? p : '';
+		};
+		const colon = /^[a-zA-Z0-9_+-]+:([^\s]+)$/.exec(info || '');
+		if (colon) {
+			const c = clean(colon[1]);
+			if (c) { return c; }
+		}
+		if (info && !info.includes(' ') && info.includes('.')) {
+			const c = clean(info);
+			if (c) { return c; }
+		}
+		const prevLines = String(beforeText || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean).slice(-2).reverse();
+		for (const line of prevLines) {
+			for (const bm of line.matchAll(/`([^`]+)`/g)) {
+				const c = clean(bm[1]);
+				if (c) { return c; }
+			}
+		}
+		const firstLine = String(code || '').split(/\r?\n/, 1)[0]?.trim() || '';
+		const cm = /^(?:\/\/|#|<!--|\/\*)\s*(?:file:\s*)?([^\s*<>]+)\s*(?:-->|\*\/)?$/i.exec(firstLine);
+		if (cm) {
+			const c = clean(cm[1]);
+			if (c) { return c; }
+		}
+		return '';
+	}
+
 	function renderMarkdown(rawText) {
 		if (!rawText) {
 			return '';
 		}
 		const blocks = [];
-		const textWithPlaceholders = rawText.replace(/```([a-zA-Z0-9_+-]*)\r?\n([\s\S]*?)```/g, (_, lang, code) => {
+		const textWithPlaceholders = rawText.replace(/^(`{3,})([^\r\n`]*)\r?\n([\s\S]*?)^\1[ \t]*$/gm, (_full, _ticks, info, code, offset) => {
 			const idx = blocks.length;
-			blocks.push({ lang: lang || 'code', code });
+			const trimmedInfo = (info || 'code').trim();
+			const before = rawText.slice(Math.max(0, offset - 220), offset);
+			const filePath = detectBlockFilename(trimmedInfo, code, before);
+			blocks.push({ lang: trimmedInfo, code, filePath });
 			return `@@CODEBLOCK_${idx}@@`;
 		});
 
@@ -148,13 +212,16 @@
 			if (!block) {
 				return '';
 			}
-			const encoded = encodeURIComponent(block.code);
+			const encoded = safeEncode(block.code);
+			const encodedPath = safeEncode(block.filePath || '');
+			const saveLabel = block.filePath ? `Save ${block.filePath.split('/').pop()}` : 'Save File';
 			return `
 				<div class="code-block">
 					<div class="code-block-header">
-						<span>${escapeHtml(block.lang)}</span>
+						<span>${escapeHtml(block.filePath || block.lang)}</span>
 						<div class="tool-card-actions">
 							<button class="mini-btn" data-copy-code="${encoded}">Copy</button>
+							<button class="mini-btn approve" data-save-code="${encoded}" data-save-path="${encodedPath}" title="Create or update this file in Project Explorer">${escapeHtml(saveLabel)}</button>
 							<button class="mini-btn" data-apply-code="${encoded}">Apply</button>
 						</div>
 					</div>
@@ -230,7 +297,7 @@
 				}
 			`;
 		} else if (card.command) {
-			actionsHtml = `<button class="mini-btn" data-move-terminal="${encodeURIComponent(card.command)}">Terminal ↗</button>`;
+			actionsHtml = `<button class="mini-btn" data-move-terminal="${safeEncode(card.command)}">Terminal ↗</button>`;
 		}
 
 		const showOutput = card.output && (card.toolName === 'run_terminal_command' || card.status === 'running' || card.status === 'error' || card.status === 'denied' || card.toolName.startsWith('browser_') || card.toolName.startsWith('mcp__'));
@@ -289,6 +356,14 @@
 			return;
 		}
 
+		// Preserve expanded Reasoning blocks & smart scroll position across streaming re-renders
+		const openThinkingIds = new Set(
+			[...els.messages.querySelectorAll('.turn-assistant[data-turn-id] > details.thinking-block[open]')]
+				.map(d => d.parentElement?.dataset.turnId)
+				.filter(Boolean)
+		);
+		const wasNearBottom = (els.messages.scrollHeight - els.messages.scrollTop - els.messages.clientHeight) < 80;
+
 		const html = session.turns.map((turn, idx) => {
 			if (turn.role === 'user') {
 				const nextTurn = session.turns[idx + 1];
@@ -312,7 +387,7 @@
 			}
 
 			const thinkingHtml = turn.thinking
-				? `<details class="thinking-block"><summary>Reasoning</summary><div class="thinking-content">${escapeHtml(turn.thinking)}</div></details>`
+				? `<details class="thinking-block"${openThinkingIds.has(turn.id) ? ' open' : ''}><summary>Reasoning</summary><div class="thinking-content">${escapeHtml(turn.thinking)}</div></details>`
 				: '';
 			const toolsHtml = turn.toolCards && turn.toolCards.length > 0
 				? `<div class="tool-cards">${turn.toolCards.map(renderToolCard).join('')}</div>`
@@ -324,7 +399,7 @@
 				? `<div class="artifact-card">
 						<div class="artifact-title">📋 ${escapeHtml(turn.artifact.title)}</div>
 						<div class="artifact-actions">
-							<button class="mini-btn" data-open-artifact="${encodeURIComponent(turn.artifact.markdown)}">Open MD</button>
+							<button class="mini-btn" data-open-artifact="${safeEncode(turn.artifact.markdown)}">Open MD</button>
 							${turn.artifact.approved
 								? `<span class="badge ok">Approved</span>`
 								: `<button class="mini-btn approve" data-approve-plan="${escapeHtml(turn.artifact.id)}">▶ Approve & Execute</button>`
@@ -339,8 +414,7 @@
 			return `
 				<div class="turn turn-assistant" data-turn-id="${escapeHtml(turn.id)}">
 					<div class="turn-assistant-meta">
-						<span>Caudate</span>
-						${turn.model ? `<span>· ${escapeHtml(turn.model)}</span>` : ''}
+						<span>Caudate Agent</span>
 					</div>
 					${thinkingHtml}
 					${toolsHtml}
@@ -352,7 +426,9 @@
 		}).join('');
 
 		els.messages.innerHTML = html;
-		els.messages.scrollTop = els.messages.scrollHeight;
+		if (wasNearBottom) {
+			els.messages.scrollTop = els.messages.scrollHeight;
+		}
 	}
 
 	function syncReviewBar() {
@@ -368,14 +444,24 @@
 	}
 
 	function syncTokenMeter() {
-		const max = state.settings?.maxContextTokens || 64000;
+		const max = state.contextWindowTokens || (state.settings?.maxContextTokens > 0 ? state.settings.maxContextTokens : 131072);
 		const used = state.tokenEstimate || 0;
 		const pct = Math.min(100, Math.round((used / max) * 100));
 		els.tokenFill.style.width = `${pct}%`;
 		els.tokenFill.classList.toggle('warn', pct >= 65 && pct < 85);
 		els.tokenFill.classList.toggle('danger', pct >= 85);
-		const fmt = n => n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
-		els.tokenLabel.textContent = `${fmt(used)} / ${fmt(max)} tok`;
+		const fmtUsed = n => n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n);
+		const fmtCap = n => {
+			if (n >= 1_000_000) {
+				const m = n % 1_048_576 === 0 ? n / 1_048_576 : Number((n / 1_000_000).toFixed(1));
+				return `${m}M`;
+			}
+			if (n >= 1024 && n % 1024 === 0) {
+				return `${n / 1024}k`;
+			}
+			return n >= 1000 ? `${Math.round(n / 1000)}k` : String(n);
+		};
+		els.tokenLabel.textContent = `${fmtUsed(used)} / ${fmtCap(max)} tok`;
 	}
 
 	function syncModeTabs() {
@@ -383,11 +469,40 @@
 		document.querySelectorAll('.mode-tab').forEach(btn => {
 			btn.classList.toggle('active', btn.dataset.mode === mode);
 		});
+		if (els.askModeBanner) {
+			els.askModeBanner.classList.toggle('hidden', mode !== 'ask');
+		}
+		if (els.promptInput) {
+			els.promptInput.placeholder = mode === 'ask'
+				? 'Ask a question (read-only)... Switch to Agent mode to create/edit files'
+				: mode === 'plan'
+					? 'Describe what to plan... Caudate will create an executable Implementation Plan'
+					: 'Ask Caudate Agent to build, create or edit files... Type @ for context, / for commands';
+		}
 	}
 
 	function syncStreamingUi() {
 		els.btnStop.classList.toggle('hidden', !state.isStreaming);
 		els.btnSend.classList.toggle('hidden', state.isStreaming);
+	}
+
+	function syncWorkspaceBanner() {
+		if (!els.workspaceBanner) {
+			return;
+		}
+		els.workspaceBanner.classList.toggle('hidden', Boolean(state.workspaceRoot));
+	}
+
+	function syncApprovalBar() {
+		if (!els.approvalBar) {
+			return;
+		}
+		if (!state.pendingApproval) {
+			els.approvalBar.classList.add('hidden');
+			return;
+		}
+		els.approvalSummary.textContent = `⚠ Approve: ${state.pendingApproval.summary}`;
+		els.approvalBar.classList.remove('hidden');
 	}
 
 	function syncModelPicker() {
@@ -412,6 +527,34 @@
 		els.modelPicker.innerHTML = [...options.entries()]
 			.map(([id, label]) => `<option value="${escapeHtml(id)}" ${id === activeModel ? 'selected' : ''}>${escapeHtml(label)}</option>`)
 			.join('');
+	}
+
+	function syncSettingsLiveStatus() {
+		const ollamaModels = state.discoveredModels.ollama || [];
+		els.ollamaModelsList.innerHTML = ollamaModels.map(m => `<option value="${escapeHtml(m.id)}"></option>`).join('');
+		const lmsModels = state.discoveredModels.lmstudio || [];
+		els.lmstudioModelsList.innerHTML = lmsModels.map(m => `<option value="${escapeHtml(m.id)}"></option>`).join('');
+
+		if (state.vectorStatus) {
+			const vs = state.vectorStatus;
+			els.indexStatus.textContent = vs.isIndexing
+				? 'Indexing...'
+				: `${vs.indexedFiles} files · ${vs.indexedChunks} chunks (${vs.usingEmbeddings ? 'vector' : 'lexical'})`;
+		}
+
+		if (!state.mcpServers || state.mcpServers.length === 0) {
+			els.mcpList.innerHTML = `<div class="conn-status">No MCP servers configured. Click "Edit mcp.json" to add stdio or HTTP MCP servers.</div>`;
+		} else {
+			els.mcpList.innerHTML = state.mcpServers.map(srv => `
+				<div class="info-card">
+					<div class="info-card-head">
+						<span class="info-card-title">${escapeHtml(srv.name)} (${escapeHtml(srv.transport)})</span>
+						<span class="badge ${srv.status === 'connected' ? 'ok' : 'err'}">${srv.status === 'connected' ? `${srv.toolCount} tools` : 'error'}</span>
+					</div>
+					${srv.error ? `<div class="info-card-sub">${escapeHtml(srv.error)}</div>` : ''}
+				</div>
+			`).join('');
+		}
 	}
 
 	function syncSettingsForm() {
@@ -446,32 +589,7 @@
 			<button class="preset-btn" data-preset="${escapeHtml(p.id)}">${escapeHtml(p.name)}</button>
 		`).join('');
 
-		const ollamaModels = state.discoveredModels.ollama || [];
-		els.ollamaModelsList.innerHTML = ollamaModels.map(m => `<option value="${escapeHtml(m.id)}"></option>`).join('');
-		const lmsModels = state.discoveredModels.lmstudio || [];
-		els.lmstudioModelsList.innerHTML = lmsModels.map(m => `<option value="${escapeHtml(m.id)}"></option>`).join('');
-
-		if (state.vectorStatus) {
-			const vs = state.vectorStatus;
-			els.indexStatus.textContent = vs.isIndexing
-				? 'Indexing...'
-				: `${vs.indexedFiles} files · ${vs.indexedChunks} chunks (${vs.usingEmbeddings ? 'vector' : 'lexical'})`;
-		}
-
-		// MCP Server list
-		if (!state.mcpServers || state.mcpServers.length === 0) {
-			els.mcpList.innerHTML = `<div class="conn-status">No MCP servers configured. Click "Edit mcp.json" to add stdio or HTTP MCP servers.</div>`;
-		} else {
-			els.mcpList.innerHTML = state.mcpServers.map(srv => `
-				<div class="info-card">
-					<div class="info-card-head">
-						<span class="info-card-title">${escapeHtml(srv.name)} (${escapeHtml(srv.transport)})</span>
-						<span class="badge ${srv.status === 'connected' ? 'ok' : 'err'}">${srv.status === 'connected' ? `${srv.toolCount} tools` : 'error'}</span>
-					</div>
-					${srv.error ? `<div class="info-card-sub">${escapeHtml(srv.error)}</div>` : ''}
-				</div>
-			`).join('');
-		}
+		syncSettingsLiveStatus();
 	}
 
 	function renderWorktrees() {
@@ -537,12 +655,35 @@
 		`).join('');
 	}
 
+	function renderPacksDrawer() {
+		const info = state.starterPacksInfo;
+		if (!info) {
+			return;
+		}
+		els.packsList.innerHTML = (info.packs || []).map(pack => `
+			<div class="info-card" data-pack-card="${escapeHtml(pack.id)}">
+				<div class="info-card-head">
+					<span class="info-card-title">${escapeHtml(pack.name)}</span>
+					<span class="badge">${pack.filesCount} files</span>
+				</div>
+				<div class="info-card-sub">${escapeHtml(pack.tagline)}</div>
+				<div class="tool-card-actions">
+					<button class="mini-btn approve" data-install-pack="${escapeHtml(pack.id)}">
+						⬇ Install into Workspace
+					</button>
+				</div>
+				<div class="conn-status pack-result" data-pack-status="${escapeHtml(pack.id)}"></div>
+			</div>
+		`).join('');
+	}
+
 	function toggleDrawer(drawerName) {
 		const map = {
 			settings: els.drawerSettings,
 			history: els.drawerHistory,
 			agents: els.drawerAgents,
 			notepads: els.drawerNotepads,
+			packs: els.drawerPacks,
 		};
 		for (const [k, el] of Object.entries(map)) {
 			if (k === drawerName) {
@@ -559,11 +700,33 @@
 			renderWorktrees();
 		} else if (drawerName === 'notepads' && !els.drawerNotepads.classList.contains('hidden')) {
 			renderNotepads();
+		} else if (drawerName === 'packs' && !els.drawerPacks.classList.contains('hidden')) {
+			renderPacksDrawer();
 		}
 	}
 
 	function sendCurrentPrompt() {
 		const text = els.promptInput.value.trim();
+		// If a tool call is waiting for user approval, let typing "ok"/"yes"/"no" resolve it cleanly instead of stalling!
+		if (state.pendingApproval && text) {
+			const lower = text.toLowerCase();
+			if (/^(ok|okay|yes|y|approve|allow|go|proceed|continue|run|sure)$/.test(lower)) {
+				const id = state.pendingApproval.id;
+				state.pendingApproval = null;
+				syncApprovalBar();
+				els.promptInput.value = '';
+				vscode.postMessage({ type: 'approvalDecision', toolCallId: id, approved: true });
+				return;
+			}
+			if (/^(no|n|deny|reject|cancel|stop|dont|don't)$/.test(lower)) {
+				const id = state.pendingApproval.id;
+				state.pendingApproval = null;
+				syncApprovalBar();
+				els.promptInput.value = '';
+				vscode.postMessage({ type: 'approvalDecision', toolCallId: id, approved: false });
+				return;
+			}
+		}
 		if ((!text && state.images.length === 0) || state.isStreaming) {
 			return;
 		}
@@ -785,6 +948,58 @@
 	els.btnReloadMcp.addEventListener('click', () => vscode.postMessage({ type: 'reloadMcp' }));
 	els.btnEditMcp.addEventListener('click', () => vscode.postMessage({ type: 'editMcpConfig' }));
 
+	els.btnPacks.addEventListener('click', () => toggleDrawer('packs'));
+	els.btnReportIssue.addEventListener('click', () => {
+		const url = state.starterPacksInfo?.issuesUrl || 'https://github.com/raveuk/Caudate-AI-VSCODE/issues/new';
+		vscode.postMessage({ type: 'openExternalUrl', url });
+	});
+	els.packsList.addEventListener('click', e => {
+		const btn = e.target.closest('[data-install-pack]');
+		if (!btn) {
+			return;
+		}
+		const packId = btn.dataset.installPack;
+		btn.textContent = 'Installing...';
+		const statusEl = els.packsList.querySelector(`[data-pack-status="${packId}"]`);
+		if (statusEl) {
+			statusEl.textContent = 'Installing pack files...';
+			statusEl.className = 'conn-status pack-result';
+		}
+		vscode.postMessage({ type: 'installStarterPack', packId });
+	});
+	els.btnSyncExport.addEventListener('click', () => vscode.postMessage({ type: 'exportSyncBundle' }));
+	els.btnSyncImport.addEventListener('click', () => vscode.postMessage({ type: 'importSyncBundle' }));
+	els.btnCheckUpdates.addEventListener('click', () => {
+		els.updateStatus.textContent = 'Checking GitHub Releases...';
+		els.updateStatus.className = 'conn-status';
+		vscode.postMessage({ type: 'checkUpdates' });
+	});
+	els.updateStatus.addEventListener('click', e => {
+		const btn = e.target.closest('[data-external-url]');
+		if (btn) {
+			vscode.postMessage({ type: 'openExternalUrl', url: decodeURIComponent(btn.dataset.externalUrl) });
+		}
+	});
+	els.btnOpenFolder.addEventListener('click', () => vscode.postMessage({ type: 'openWorkspaceFolder' }));
+	els.btnNewFolder.addEventListener('click', () => vscode.postMessage({ type: 'createProjectFolder' }));
+	els.btnSwitchAgent.addEventListener('click', () => vscode.postMessage({ type: 'setMode', mode: 'agent' }));
+	els.btnApprovalApprove.addEventListener('click', () => {
+		if (state.pendingApproval) {
+			const id = state.pendingApproval.id;
+			state.pendingApproval = null;
+			syncApprovalBar();
+			vscode.postMessage({ type: 'approvalDecision', toolCallId: id, approved: true });
+		}
+	});
+	els.btnApprovalDeny.addEventListener('click', () => {
+		if (state.pendingApproval) {
+			const id = state.pendingApproval.id;
+			state.pendingApproval = null;
+			syncApprovalBar();
+			vscode.postMessage({ type: 'approvalDecision', toolCallId: id, approved: false });
+		}
+	});
+
 	els.btnSpawnWt.addEventListener('click', () => {
 		const prompt = els.wtPrompt.value.trim();
 		if (!prompt) {
@@ -964,6 +1179,15 @@
 			navigator.clipboard?.writeText(decodeURIComponent(target.dataset.copyCode));
 			target.textContent = 'Copied';
 			setTimeout(() => { target.textContent = 'Copy'; }, 1200);
+		} else if (target.dataset.saveCode) {
+			vscode.postMessage({
+				type: 'saveCodeToFile',
+				code: decodeURIComponent(target.dataset.saveCode),
+				filePath: target.dataset.savePath ? decodeURIComponent(target.dataset.savePath) : '',
+			});
+			const prev = target.textContent;
+			target.textContent = '✓ Saved';
+			setTimeout(() => { target.textContent = prev; }, 1500);
 		} else if (target.dataset.applyCode) {
 			vscode.postMessage({ type: 'applyCodeBlock', code: decodeURIComponent(target.dataset.applyCode) });
 		}
@@ -982,24 +1206,33 @@
 				state.session = msg.session;
 				state.sessions = msg.sessions || [];
 				state.activeFile = msg.activeFile;
+				state.workspaceRoot = msg.workspaceRoot || null;
 				state.isStreaming = Boolean(msg.isStreaming);
+				state.pendingApproval = msg.pendingApproval || null;
 				state.tokenEstimate = msg.tokenEstimate || 0;
+				state.contextWindowTokens = msg.contextWindowTokens || state.contextWindowTokens || 131072;
 				state.pendingEdits = msg.pendingEdits || [];
 				state.notepads = msg.notepads || [];
 				state.mcpServers = msg.mcpServers || [];
 				state.vectorStatus = msg.vectorStatus || null;
 				state.worktreeTasks = msg.worktreeTasks || [];
+				state.starterPacksInfo = msg.starterPacksInfo || null;
 				syncModeTabs();
 				syncStreamingUi();
+				syncWorkspaceBanner();
+				syncApprovalBar();
 				syncModelPicker();
 				syncReviewBar();
 				syncTokenMeter();
 				renderMessages();
+				if (!els.drawerPacks.classList.contains('hidden') && els.packsList.children.length === 0) {
+					renderPacksDrawer();
+				}
 				if (!els.drawerHistory.classList.contains('hidden')) {
 					renderHistory();
 				}
 				if (!els.drawerSettings.classList.contains('hidden')) {
-					syncSettingsForm();
+					syncSettingsLiveStatus();
 				}
 				if (!els.drawerAgents.classList.contains('hidden')) {
 					renderWorktrees();
@@ -1008,6 +1241,35 @@
 					renderNotepads();
 				}
 				break;
+
+			case 'syncNotice':
+				els.syncNotice.textContent = msg.message || '';
+				els.syncNotice.className = `conn-status ${msg.ok ? 'ok' : 'err'}`;
+				break;
+
+			case 'packResult': {
+				const btn = els.packsList.querySelector(`[data-install-pack="${msg.packId}"]`);
+				if (btn) {
+					btn.textContent = msg.ok ? '✓ Installed' : '⬇ Install into Workspace';
+				}
+				const statusEl = els.packsList.querySelector(`[data-pack-status="${msg.packId}"]`);
+				if (statusEl) {
+					statusEl.textContent = msg.message || '';
+					statusEl.className = `conn-status pack-result ${msg.ok ? 'ok' : 'err'}`;
+				}
+				break;
+			}
+
+			case 'updateResult': {
+				els.updateStatus.className = `conn-status ${msg.error ? 'err' : (msg.updateAvailable ? 'ok' : '')}`;
+				if (msg.updateAvailable) {
+					const dlUrl = msg.downloadUrl || msg.releaseUrl || 'https://github.com/raveuk/Caudate-AI-VSCODE/releases';
+					els.updateStatus.innerHTML = `${escapeHtml(msg.message || '')} <button class="mini-btn approve" data-external-url="${safeEncode(dlUrl)}">⬇ Download Update ↗</button>`;
+				} else {
+					els.updateStatus.textContent = msg.message || '';
+				}
+				break;
+			}
 
 			case 'turnUpdate':
 				if (state.session && msg.turn) {
@@ -1026,8 +1288,26 @@
 				syncStreamingUi();
 				break;
 
+			case 'pendingApproval':
+				state.pendingApproval = msg.approval || null;
+				syncApprovalBar();
+				break;
+
 			case 'openDrawer':
-				toggleDrawer(msg.drawer);
+				if (msg.drawer) {
+					const drawerEl = {
+						settings: els.drawerSettings,
+						history: els.drawerHistory,
+						agents: els.drawerAgents,
+						notepads: els.drawerNotepads,
+						packs: els.drawerPacks,
+					}[msg.drawer];
+					if (drawerEl && drawerEl.classList.contains('hidden')) {
+						toggleDrawer(msg.drawer);
+					}
+				} else {
+					toggleDrawer(null);
+				}
 				break;
 
 			case 'focusInput':
@@ -1073,7 +1353,7 @@
 				if (msg.ok && msg.provider) {
 					state.discoveredModels[msg.provider] = msg.models || [];
 					syncModelPicker();
-					syncSettingsForm();
+					syncSettingsLiveStatus();
 				}
 				break;
 		}

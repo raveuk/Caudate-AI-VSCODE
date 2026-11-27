@@ -1,0 +1,145 @@
+{
+	"name": "caudate-ai",
+	"displayName": "Caudate AI",
+	"description": "Full Cursor & Antigravity-style AI Agent, Composer, Next Edit Prediction (NES), Inline Edit (Ctrl+K), Terminal Ctrl+K, MCP Client, Browser Agent, Parallel Git Worktrees, Vector Codebase Index, AI Git Suite, and Tab Autocomplete for Caudate IDE.",
+	"version": "2.0.0",
+	"publisher": "vscode",
+	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/raveuk/Caudate-AI-VSCODE.git"
+	},
+	"bugs": {
+		"url": "https://github.com/raveuk/Caudate-AI-VSCODE/issues"
+	},
+	"engines": {
+		"vscode": "^1.90.0"
+	},
+	"main": "./out/extension",
+	"categories": [
+		"AI",
+		"Chat",
+		"Programming Languages"
+	],
+	"extensionKind": [
+		"ui",
+		"workspace"
+	],
+	"activationEvents": [
+		"onStartupFinished"
+	],
+	"capabilities": {
+		"untrustedWorkspaces": {
+			"supported": "limited"
+		}
+	},
+	"contributes": {
+		"viewsContainers": {
+			"secondarySidebar": [
+				{
+					"id": "caudate-ai",
+					"title": "Caudate AI",
+					"icon": "media/caudate-icon.svg"
+				}
+			]
+		},
+		"views": {
+			"caudate-ai": [
+				{
+					"type": "webview",
+					"id": "caudate.chatView",
+					"name": "Caudate Agent",
+					"contextualTitle": "Caudate AI"
+				}
+			]
+		},
+		"commands": [
+			{ "command": "caudate.focusChat", "title": "Open Agent / Chat", "category": "Caudate AI", "icon": "$(sparkle)" },
+			{ "command": "caudate.openComposer", "title": "Open Agent Composer", "category": "Caudate AI", "icon": "$(wand)" },
+			{ "command": "caudate.newChat", "title": "New Chat", "category": "Caudate AI", "icon": "$(add)" },
+			{ "command": "caudate.openHistory", "title": "Chat History", "category": "Caudate AI", "icon": "$(history)" },
+			{ "command": "caudate.openAgents", "title": "Parallel Worktree Agents", "category": "Caudate AI", "icon": "$(git-branch)" },
+			{ "command": "caudate.openNotepads", "title": "Notepads", "category": "Caudate AI", "icon": "$(note)" },
+			{ "command": "caudate.openSettings", "title": "Configure Providers, MCP & Index", "category": "Caudate AI", "icon": "$(settings-gear)" },
+			{ "command": "caudate.openPacks", "title": "Starter Packs & Encrypted Sync", "category": "Caudate AI", "icon": "$(package)" },
+			{ "command": "caudate.checkForUpdates", "title": "Check for Updates", "category": "Caudate AI", "icon": "$(cloud-download)" },
+			{ "command": "caudate.addSelectionToChat", "title": "Add Selection to Chat", "category": "Caudate AI" },
+			{ "command": "caudate.explainSelection", "title": "Explain Selected Code", "category": "Caudate AI" },
+			{ "command": "caudate.fixProblems", "title": "Fix Problems in Active File", "category": "Caudate AI" },
+			{ "command": "caudate.quickFixDiagnostic", "title": "Quick Fix Diagnostic with Caudate", "category": "Caudate AI" },
+			{ "command": "caudate.inlineEdit", "title": "Inline Edit", "category": "Caudate AI" },
+			{ "command": "caudate.terminalInlineEdit", "title": "Terminal Inline Command (Ctrl+K)", "category": "Caudate AI" },
+			{ "command": "caudate.acceptInlineEdit", "title": "Accept Inline Edit", "category": "Caudate AI" },
+			{ "command": "caudate.rejectInlineEdit", "title": "Reject Inline Edit", "category": "Caudate AI" },
+			{ "command": "caudate.retryInlineEdit", "title": "Retry Inline Edit", "category": "Caudate AI" },
+			{ "command": "caudate.acceptInlineHunk", "title": "Accept Inline Edit Hunk", "category": "Caudate AI" },
+			{ "command": "caudate.rejectInlineHunk", "title": "Reject Inline Edit Hunk", "category": "Caudate AI" },
+			{ "command": "caudate.acceptNes", "title": "Accept Next Edit Prediction", "category": "Caudate AI" },
+			{ "command": "caudate.dismissNes", "title": "Dismiss Next Edit Prediction", "category": "Caudate AI" },
+			{ "command": "caudate.toggleAutocomplete", "title": "Toggle Tab Autocomplete", "category": "Caudate AI" },
+			{ "command": "caudate.openTabSettings", "title": "Tab Settings", "category": "Caudate AI" },
+			{ "command": "caudate.switchModel", "title": "Switch AI Model", "category": "Caudate AI" },
+			{ "command": "caudate.generateCommitMessage", "title": "Generate Commit Message", "category": "Caudate AI", "icon": "$(sparkle)" },
+			{ "command": "caudate.reviewGitDiff", "title": "AI Code Review (Git Diff)", "category": "Caudate AI", "icon": "$(eye)" },
+			{ "command": "caudate.resolveMergeConflict", "title": "Resolve Merge Conflict with Caudate AI", "category": "Caudate AI" },
+			{ "command": "caudate.rebuildVectorIndex", "title": "Rebuild Semantic Codebase Index", "category": "Caudate AI" },
+			{ "command": "caudate.editMcpConfig", "title": "Edit MCP Servers Config (.caudate/mcp.json)", "category": "Caudate AI" },
+			{ "command": "caudate.spawnWorktreeAgent", "title": "Run Parallel Agent in Git Worktree", "category": "Caudate AI" }
+		],
+		"keybindings": [
+			{ "command": "caudate.focusChat", "key": "ctrl+l", "mac": "cmd+l" },
+			{ "command": "caudate.openComposer", "key": "ctrl+i", "mac": "cmd+i" },
+			{ "command": "caudate.inlineEdit", "key": "ctrl+k", "mac": "cmd+k", "when": "editorTextFocus && !editorReadonly" },
+			{ "command": "caudate.terminalInlineEdit", "key": "ctrl+k", "mac": "cmd+k", "when": "terminalFocus" },
+			{ "command": "caudate.acceptInlineEdit", "key": "ctrl+enter", "mac": "cmd+enter", "when": "caudate.inlineEditPending" },
+			{ "command": "caudate.rejectInlineEdit", "key": "escape", "when": "caudate.inlineEditPending" },
+			{ "command": "caudate.acceptNes", "key": "tab", "when": "editorTextFocus && caudate.nesPending && !suggestWidgetVisible && !inlineSuggestionVisible" },
+			{ "command": "caudate.dismissNes", "key": "escape", "when": "editorTextFocus && caudate.nesPending" }
+		],
+		"menus": {
+			"view/title": [
+				{ "command": "caudate.newChat", "when": "view == caudate.chatView", "group": "navigation@1" },
+				{ "command": "caudate.openAgents", "when": "view == caudate.chatView", "group": "navigation@2" },
+				{ "command": "caudate.openNotepads", "when": "view == caudate.chatView", "group": "navigation@3" },
+				{ "command": "caudate.openHistory", "when": "view == caudate.chatView", "group": "navigation@4" },
+				{ "command": "caudate.openSettings", "when": "view == caudate.chatView", "group": "navigation@5" }
+			],
+			"scm/title": [
+				{ "command": "caudate.generateCommitMessage", "when": "scmProvider == git", "group": "navigation@1" },
+				{ "command": "caudate.reviewGitDiff", "when": "scmProvider == git", "group": "navigation@2" }
+			],
+			"editor/context": [
+				{ "command": "caudate.inlineEdit", "group": "caudate@1", "when": "editorTextFocus && !editorReadonly" },
+				{ "command": "caudate.addSelectionToChat", "group": "caudate@2", "when": "editorHasSelection" },
+				{ "command": "caudate.explainSelection", "group": "caudate@3", "when": "editorHasSelection" },
+				{ "command": "caudate.fixProblems", "group": "caudate@4", "when": "editorTextFocus" }
+			]
+		},
+		"configuration": {
+			"title": "Caudate AI",
+			"properties": {
+				"caudate.provider": { "type": "string", "enum": ["openai-compatible", "ollama", "lmstudio"], "default": "ollama", "description": "Active AI provider for Chat, Agent, and Inline Edit." },
+				"caudate.openai.baseUrl": { "type": "string", "default": "https://api.openai.com/v1", "description": "Base URL for OpenAI or OpenAI-compatible APIs (OpenRouter, DeepSeek, Groq, Together, vLLM, etc.)." },
+				"caudate.openai.model": { "type": "string", "default": "gpt-4o", "description": "Model name for OpenAI-compatible provider." },
+				"caudate.ollama.baseUrl": { "type": "string", "default": "http://localhost:11434", "description": "Base URL of local Ollama server." },
+				"caudate.ollama.model": { "type": "string", "default": "qwen2.5-coder:7b", "description": "Local Ollama model name." },
+				"caudate.lmstudio.baseUrl": { "type": "string", "default": "http://localhost:1234/v1", "description": "Base URL of local LM Studio server." },
+				"caudate.lmstudio.model": { "type": "string", "default": "", "description": "LM Studio model ID (blank = auto-detect loaded model)." },
+				"caudate.tab.enabled": { "type": "boolean", "default": true, "description": "Enable AI Tab ghost-text inline autocomplete." },
+				"caudate.tab.nesEnabled": { "type": "boolean", "default": true, "description": "Enable Next Edit Prediction (Cursor Tab / NES) multi-line edit & jump suggestions." },
+				"caudate.tab.provider": { "type": "string", "enum": ["same", "openai-compatible", "ollama", "lmstudio"], "default": "same", "description": "Provider used for Tab Autocomplete & NES." },
+				"caudate.tab.model": { "type": "string", "default": "", "description": "Optional fast model override for Tab Autocomplete." },
+				"caudate.tab.debounceMs": { "type": "number", "default": 320, "minimum": 100, "maximum": 2000, "description": "Debounce delay in ms before requesting Tab completion." },
+				"caudate.index.embeddingModel": { "type": "string", "default": "", "description": "Optional embeddings model for semantic vector @codebase search (e.g., nomic-embed-text in Ollama or text-embedding-3-small in OpenAI)." },
+				"caudate.agent.maxSteps": { "type": "number", "default": 16, "minimum": 1, "maximum": 50, "description": "Maximum autonomous tool-calling iterations per Agent turn." },
+				"caudate.agent.autoApproveWrites": { "type": "boolean", "default": true, "description": "Automatically apply file edits made by the Agent (with Diff, Review Bar & Revert)." },
+				"caudate.agent.autoApproveTerminal": { "type": "boolean", "default": false, "description": "Automatically run Agent terminal commands (destructive commands still require approval)." },
+				"caudate.agent.commandAllowlist": { "type": "array", "items": { "type": "string" }, "default": ["git status", "git diff", "git log", "npm test", "pnpm test", "pytest", "dir", "ls"], "description": "Command prefixes auto-approved without prompting." },
+				"caudate.agent.commandDenylist": { "type": "array", "items": { "type": "string" }, "default": [], "description": "Command substrings automatically denied." },
+				"caudate.privacy.respectIgnoreFiles": { "type": "boolean", "default": true, "description": "Block sensitive files (.env, *.key, *.pem) and .caudateignore/.cursorignore patterns from AI indexing and tools." },
+				"caudate.chat.maxContextTokens": { "type": "number", "default": 0, "description": "Optional context window override in tokens (0 = auto-detect exact model context length from Ollama, LM Studio, or model specs)." },
+				"caudate.systemPrompt": { "type": "string", "default": "", "description": "Additional custom system instructions appended to every conversation." }
+			}
+		}
+	}
+}

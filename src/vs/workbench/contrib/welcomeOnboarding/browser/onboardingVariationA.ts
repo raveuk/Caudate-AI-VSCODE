@@ -79,9 +79,9 @@ type OnboardingActionEvent = {
 type EnterpriseSignInUiState = 'options' | 'instance' | 'progress';
 
 const defaultChat = product.defaultChatAgent ?? {
-	extensionId: 'vscode.aether-ai',
-	chatExtensionId: 'vscode.aether-ai',
-	chatExtensionOutputId: 'Aether AI',
+	extensionId: 'vscode.caudate-ai',
+	chatExtensionId: 'vscode.caudate-ai',
+	chatExtensionOutputId: 'Caudate AI',
 	chatExtensionOutputExtensionStateCommand: '',
 	documentationUrl: '',
 	termsStatementUrl: '',
@@ -93,8 +93,8 @@ const defaultChat = product.defaultChatAgent ?? {
 	upgradePlanUrl: '',
 	signUpUrl: '',
 	provider: {
-		default: { id: 'aether', name: 'Aether AI' },
-		enterprise: { id: 'aether-enterprise', name: 'Aether Enterprise' },
+		default: { id: 'caudate', name: 'Caudate AI' },
+		enterprise: { id: 'caudate-enterprise', name: 'Caudate Enterprise' },
 		google: { id: 'google', name: 'Google' },
 		apple: { id: 'apple', name: 'Apple' },
 		microsoft: { id: 'microsoft', name: 'Microsoft' },

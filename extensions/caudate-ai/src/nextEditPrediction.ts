@@ -1,11 +1,11 @@
 /*---------------------------------------------------------------------------------------------
- *  Copyright (c) Aether IDE. All rights reserved.
+ *  Copyright (c) 2026 Rave Manji (Caudate IDE). All rights reserved.
  *  Licensed under the MIT License.
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { AetherLLMClient } from './llmClient';
+import { CaudateLLMClient } from './llmClient';
 
 interface PendingNesPrediction {
 	uri: vscode.Uri;
@@ -42,7 +42,7 @@ export class NextEditPredictionController implements vscode.Disposable {
 	private isApplying = false;
 	private readonly disposables: vscode.Disposable[] = [];
 
-	constructor(private readonly llm: AetherLLMClient) {
+	constructor(private readonly llm: CaudateLLMClient) {
 		this.disposables.push(
 			this.previewDecoration,
 			vscode.workspace.onDidChangeTextDocument(e => this.onDocumentChanged(e)),
@@ -62,7 +62,8 @@ export class NextEditPredictionController implements vscode.Disposable {
 			return;
 		}
 
-		// Clear stale prediction on further typing
+		// Clear stale prediction & cancel any in-flight speculative request on further typing
+		this.activeAbort?.abort();
 		if (this.pending) {
 			void this.dismiss();
 		}
@@ -81,7 +82,7 @@ export class NextEditPredictionController implements vscode.Disposable {
 
 	private async predictNextEdit(editor: vscode.TextEditor): Promise<void> {
 		const settings = await this.llm.getSettings();
-		if (!settings.tabEnabled || !settings.nesEnabled) {
+		if (!settings.tabEnabled || !settings.nesEnabled || this.llm.isAgentBusy()) {
 			return;
 		}
 
@@ -158,7 +159,7 @@ export class NextEditPredictionController implements vscode.Disposable {
 				summary: parsed.summary || 'Apply predicted edit',
 			};
 
-			await vscode.commands.executeCommand('setContext', 'aether.nesPending', true);
+			await vscode.commands.executeCommand('setContext', 'caudate.nesPending', true);
 			const previewFirstLine = parsed.replacement.split(/\r?\n/)[0].trim().slice(0, 50);
 			editor.setDecorations(this.previewDecoration, [{
 				range: targetRange,
@@ -200,8 +201,9 @@ export class NextEditPredictionController implements vscode.Disposable {
 	}
 
 	public async dismiss(): Promise<void> {
+		this.activeAbort?.abort();
 		this.pending = undefined;
-		await vscode.commands.executeCommand('setContext', 'aether.nesPending', false);
+		await vscode.commands.executeCommand('setContext', 'caudate.nesPending', false);
 		for (const ed of vscode.window.visibleTextEditors) {
 			ed.setDecorations(this.previewDecoration, []);
 		}

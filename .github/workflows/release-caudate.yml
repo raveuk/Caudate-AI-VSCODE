@@ -104,7 +104,7 @@ jobs:
 
   publish-release:
     needs: [build-linux-x64, build-windows-x64]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -113,6 +113,11 @@ jobs:
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Generate SHA-256 checksums
+        run: |
+          (cd release-assets && sha256sum -- * > SHA256SUMS.txt)
+          cat release-assets/SHA256SUMS.txt
 
       - name: Create or Update GitHub Release
         env:

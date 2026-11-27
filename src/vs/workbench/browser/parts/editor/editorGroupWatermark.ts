@@ -43,13 +43,13 @@ interface WatermarkEntry {
 
 const showChatContextKey = ContextKeyExpr.and(ContextKeyExpr.equals('chatSetupHidden', false), ContextKeyExpr.equals('chatSetupDisabledInWorkspace', false));
 
-const openAetherAgent: WatermarkEntry = {
-	text: localize('watermark.openAetherAgent', "Open AI Agent"), id: 'aether.focusChat',
-	icon: registerIcon('watermark-aether-agent', Codicon.sparkle, localize('watermark.aetherAgentIcon', "Icon for opening Aether AI Agent in the editor watermark."))
+const openCaudateAgent: WatermarkEntry = {
+	text: localize('watermark.openCaudateAgent', "Open AI Agent"), id: 'caudate.focusChat',
+	icon: registerIcon('watermark-caudate-agent', Codicon.sparkle, localize('watermark.caudateAgentIcon', "Icon for opening Caudate AI Agent in the editor watermark."))
 };
-const openAetherSettings: WatermarkEntry = {
-	text: localize('watermark.openAetherSettings', "Configure AI Providers (OpenAI / Ollama / LM Studio)"), id: 'aether.openSettings',
-	icon: registerIcon('watermark-aether-settings', Codicon.settingsGear, localize('watermark.aetherSettingsIcon', "Icon for configuring Aether AI providers in the editor watermark."))
+const openCaudateSettings: WatermarkEntry = {
+	text: localize('watermark.openCaudateSettings', "Configure AI Providers (OpenAI / Ollama / LM Studio)"), id: 'caudate.openSettings',
+	icon: registerIcon('watermark-caudate-settings', Codicon.settingsGear, localize('watermark.caudateSettingsIcon', "Icon for configuring Caudate AI providers in the editor watermark."))
 };
 const openChat: WatermarkEntry = {
 	text: localize('watermark.openChat', "Open Chat"), id: 'workbench.action.chat.open',
@@ -104,7 +104,7 @@ const openSettings: WatermarkEntry = {
 };
 
 const baseEntries: WatermarkEntry[] = [
-	openAetherAgent,
+	openCaudateAgent,
 	openChat,
 	showCommands,
 ];
@@ -117,14 +117,14 @@ const emptyWindowEntries: WatermarkEntry[] = coalesce([
 ]);
 
 const workspaceEntries: WatermarkEntry[] = [
-	openAetherAgent,
+	openCaudateAgent,
 	gotoFile,
 	findInFiles,
 	toggleTerminal,
 ];
 
 const otherEntries: WatermarkEntry[] = [
-	openAetherSettings,
+	openCaudateSettings,
 	gotoFile,
 	findInFiles,
 	startDebugging,
@@ -178,11 +178,11 @@ export class EditorGroupWatermark extends Disposable {
 			h('.editor-group-watermark-toolbar-container@toolbarContainer'),
 			h('.editor-group-watermark', [
 				h('.watermark-container', [
-					h('.aether-hero-header', [
+					h('.caudate-hero-header', [
 						h('.letterpress'),
-						h('.aether-hero-title', [localize('watermark.aetherTitle', "Caudate IDE")]),
+						h('.caudate-hero-title', [localize('watermark.caudateTitle', "Caudate IDE")]),
 					]),
-					h('.aether-hero-actions@heroActions'),
+					h('.caudate-hero-actions@heroActions'),
 					h('.shortcuts@shortcuts'),
 				])
 			])
@@ -320,7 +320,7 @@ export class EditorGroupWatermark extends Disposable {
 	private renderHeroActions(): void {
 		const isEmptyWindow = this.workbenchState === WorkbenchState.EMPTY;
 		const addHeroButton = (label: string, icon: ThemeIcon, commandId: string, variant: 'primary' | 'secondary' | 'subtle') => {
-			const btn = append(this.heroActions, $(`button.aether-hero-btn.aether-hero-btn-${variant}`));
+			const btn = append(this.heroActions, $(`button.caudate-hero-btn.caudate-hero-btn-${variant}`));
 			btn.type = 'button';
 			append(btn, renderIcon(icon));
 			append(btn, $('span')).textContent = label;
@@ -349,14 +349,14 @@ export class EditorGroupWatermark extends Disposable {
 			addHeroButton(
 				localize('watermark.heroConfigureAI', "Configure AI Providers (OpenAI · Ollama · LM Studio)"),
 				Codicon.sparkle,
-				'aether.openSettings',
+				'caudate.openSettings',
 				'subtle'
 			);
 		} else {
 			addHeroButton(
 				localize('watermark.heroOpenAgent', "Open Caudate AI Agent"),
 				Codicon.sparkle,
-				'aether.focusChat',
+				'caudate.focusChat',
 				'primary'
 			);
 		}
